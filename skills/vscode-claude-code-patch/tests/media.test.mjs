@@ -108,6 +108,29 @@ test("T-M1 host H1 with and without the exists flag of 2.1.284 plans, CC-OPEN re
   }
 });
 
+test("T-M1 host H1 with the reveal call bare (up to 2.1.319) or wrapped in a helper (2.1.326) plans the same names", { skip: noFx }, () => {
+  const m = HOST_RES.H1.exec(src.host);
+  const whole = m[0];
+  // The helper is a minified name that differs per build (Xo in 2.1.326, as in 2.1.327).
+  const reveal = /(?:([\w$]+)\()?([\w$]+\.commands\.executeCommand\("revealInExplorer",[\w$]+\))\)?;return\}/;
+  const helper = reveal.exec(whole)[1] ?? "tWrap";
+  const bare = whole.replace(reveal, (_, w, call) => `${call};return}`);
+  const wrapped = whole.replace(reveal, (_, w, call) => `${helper}(${call});return}`);
+  assert.ok(whole === bare || whole === wrapped, "the fixture has one of the two known shapes");
+  for (const [shape, text] of [["bare", bare], ["wrapped", wrapped]]) {
+    const host = editOnce(src.host, whole, text);
+    const plan = runPlan(media, "host", { ...src, host });
+    assert.deepEqual(plan.symbols, plans.host.symbols, shape);
+    const open = plan.edits.find((e) => e.text.includes("/*CC-OPEN*/"));
+    assert.equal(open.at, m.index + text.length, `${shape}: CC-OPEN after the catch`);
+    parseHost(build(host, plan.edits));
+  }
+  // A wrapper that does not close around the call is no H1.
+  const e = planError(media, "host", { ...src, host: editOnce(src.host, whole, wrapped.replace("));return}", ");return}")) });
+  assert.equal(e.name, "LayoutError");
+  assert.ok(e.message.startsWith("H1 "), e.message);
+});
+
 test("T-M1 names and offsets equal the 2.1.280 reference tables; W2-W6 texts byte for byte", { skip: refOnly }, () => {
   const names = { jsx: "F", jsxs: "R", useRef: "e", useEffect: "o", useState: "p", useCallback: "$0", urlFilter: "$x1", copyButton: "gN", css: "uN" };
   const w = plans.webview;

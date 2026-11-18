@@ -313,7 +313,7 @@ host that already contains `__cc` is refused.
 
 | place | regex | names | inserts |
 | --- | --- | --- | --- |
-| H1, folder branch of `openFile` | `let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{\2\.commands\.executeCommand\("revealInExplorer",\1\);return\}\}catch\{((?:\4=!1)?)\}` | uri = group 1 (`W`), path = group 3 (`z`); exists flag = group 4, catch body = group 6 (from 2.1.284, see below) | `CC-OPEN` right after the match (@3479274) |
+| H1, folder branch of `openFile` | `let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{(?:\2\.commands\.executeCommand\("revealInExplorer",\1\)|[\w$]+\(\2\.commands\.executeCommand\("revealInExplorer",\1\)\));return\}\}catch\{((?:\4=!1)?)\}` | uri = group 1 (`W`), path = group 3 (`z`); exists flag = group 4, catch body = group 6 (from 2.1.284, see below) | `CC-OPEN` right after the match (@3479274) |
 | H2, start of `processRequest` | `async processRequest\(([\w$]+),([\w$]+)\)\{if\(\1\.request\.type==="get_current_selection"\)` | request = group 1 (`$`) | right after `{` (@3470874): `CC-CAPS`, `CC-REVEAL`, `CC-READIMG`, `CC-PHOTOS`, `CC-PS` in this order (`H2_ORDER`) |
 
 **H1 from 2.1.284.** The uri line also declares an exists flag and the catch clears
@@ -327,6 +327,11 @@ the flag it acts only when the flag is set (`if(G&&/\.(png|...)$/i.test(W))`, th
 `exists` name of `hostSnippets`): a missing file goes on to the stock warning
 instead of `vscode.open` and a tab with an error. Without the flag its text is
 unchanged.
+
+**H1 from 2.1.326.** The reveal call is wrapped in a fire-and-forget helper:
+`{Xo(ae.commands.executeCommand("revealInExplorer",i));return}`. H1 takes the call
+bare or wrapped once (the helper is a minified name that differs per build:
+`Xo` in 2.1.326, `as` in 2.1.327); the groups and the place of `CC-OPEN` do not change.
 
 The host bundle is CommonJS, so the snippets call `require("vscode" | "fs" |
 "path" | "child_process")` directly; every name they declare starts with `__cc`.
@@ -582,7 +587,7 @@ planned.
 | `config.test.mjs` | T-C1..T-C10: the base install without a config, `language` and `buttons` kept through every write and handed to the parts, the fingerprint of the code, the `hook:` line, v1 refused in every form, Windows only, the project-copy warning, chat-icons without buttons |
 | `cm-regression.test.mjs` | T-E1: the ring alone writes v1's webview byte for byte (2.1.280 reference with `index.v1.js` only), and the Russian tooltips |
 | `foreign.test.mjs` | T-N1..T-N4, T-N8, T-N9, T-N11: foreign patchers (`tests/lib/xpatch.mjs`), a file v1 patched, the `CC-ICON:*` family against v1's `CC-BTN:<id>` |
-| `media.test.mjs` | T-M1..T-M5 (T-M3b: W3 on the spread options call of 2.1.296 and its refusals; T-M3c: W3 on the explicit `urlTransform:` of 2.1.301 and its refusals; `W4 on the link component`: a wrong prop in the click or at the call site is refused, 2.1.319), T-M7 and chat-media's T-N5, T-N6, T-N10: anchors, H1 with and without the exists flag (half a flag refused, `CC-OPEN` reads the flag), label tables in both languages, host capabilities (Photoshop found or not, not Windows), NTFS-stream refusals; T-M5 runs the card's effects in a small hook runtime with a fake `IntersectionObserver` (capabilities that come late, the 5/15/60 s re-ask) |
+| `media.test.mjs` | T-M1..T-M5 (T-M3b: W3 on the spread options call of 2.1.296 and its refusals; T-M3c: W3 on the explicit `urlTransform:` of 2.1.301 and its refusals; `W4 on the link component`: a wrong prop in the click or at the call site is refused, 2.1.319; H1 with the reveal call bare or wrapped in a helper, 2.1.326), T-M7 and chat-media's T-N5, T-N6, T-N10: anchors, H1 with and without the exists flag (half a flag refused, `CC-OPEN` reads the flag), label tables in both languages, host capabilities (Photoshop found or not, not Windows), NTFS-stream refusals; T-M5 runs the card's effects in a small hook runtime with a fake `IntersectionObserver` (capabilities that come late, the 5/15/60 s re-ask) |
 | `host-harness.test.mjs` | T-M4, the host harness |
 | `icons.test.mjs` | T-I1..T-I6 and chat-icons' T-N5, T-N6, T-N10: points and texts, no buttons, what each kind of button asks for, Russian, the escape fuzz (quotes, `*/`, a fake marker, `</script>`, U+2028, backtick, `${`), `validateButtons` |
 | `mark.test.mjs` | T-K1..T-K8: chat-mark on every fixture version found beside `CCP_FIXTURES`, its pure functions, the card hooks and the viewer in a small fake DOM, both languages |

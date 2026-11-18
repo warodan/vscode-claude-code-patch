@@ -45,10 +45,12 @@ export const ANCHORS = Object.freeze({
  * Host derivations; each must match exactly once. From 2.1.284 the uri line of H1
  * also declares an exists flag that the catch clears (`let U=V.Uri.file(P),G=!0;`
  * ... `catch{G=!1}`): group 4 is the flag, group 6 the catch body; planHost takes
- * both or neither, and CC-OPEN then acts only when the flag is set.
+ * both or neither, and CC-OPEN then acts only when the flag is set. From 2.1.326
+ * the reveal call is wrapped in a fire-and-forget helper (`X(V.commands.executeCommand(...))`);
+ * H1 takes it bare or wrapped once, and the groups stay the same.
  */
 export const HOST_RES = Object.freeze({
-  H1: /let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{\2\.commands\.executeCommand\("revealInExplorer",\1\);return\}\}catch\{((?:\4=!1)?)\}/,
+  H1: /let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{(?:\2\.commands\.executeCommand\("revealInExplorer",\1\)|[\w$]+\(\2\.commands\.executeCommand\("revealInExplorer",\1\)\));return\}\}catch\{((?:\4=!1)?)\}/,
   H2: /async processRequest\(([\w$]+),([\w$]+)\)\{if\(\1\.request\.type==="get_current_selection"\)/,
 });
 
