@@ -25,7 +25,7 @@ Where to look:
 | `claude_code_patch.mjs` | engine and CLI: installations, state files, lock, hook, build, write. Imports only Node built-ins; the part modules and `lib/layout.mjs` are loaded with `import()` inside `try/catch`, and only by a build, `--verify` and `--status` |
 | `lib/layout.mjs` | `Layout` (the composer panel), `LayoutError`, the `ctx` helpers (`makeCtx`, with `ctx.options`), `applyEdits` - the one implementation of the insertion order |
 | `parts/context-meter.mjs` | the ring (v1's edits; in English its output is byte for byte v1's), tooltips per language |
-| `parts/chat-media.mjs` | path cards, previews, viewer, links, quotes: seven webview inserts and six host inserts |
+| `parts/chat-media.mjs` | path cards, previews, viewer, links, quotes: seven webview inserts and six host inserts; `FEATURES` (the optional features a build may leave out) |
 | `parts/chat-icons.mjs` | the user's composer buttons from the config: `validateButtons`, the icon outlines (`ICONS`), the part's own tooltips per language |
 | `parts/chat-mark.mjs` | Insert path and rectangle marks: guards only, one insert at the end of the webview |
 | `parts/chat-files.mjs` | the chat files panel: one anchor (`CC-SESS`), one insert at the end |
@@ -51,8 +51,9 @@ same steps with writing switched off.
 2. **Guards, before any `plan()`.** Current file: a marker outside the table below (`foreign CC markers`), or markers without `.orig`, refuses the target. Pristine copy: any marker, or a sha1 (first 12 hex) different from the ledger's entry for this version and target, refuses it. A refused target prints `REFUSED <target>: <reason>` and takes every part that has this target out of the build, on every target of the installation.
 3. **Panel:** `readToolbar()` builds one `Layout` on the pristine webview, or returns `null` with the reason (`layout:` line of `--verify`).
 4. **Plan** every remaining enabled part, in part order, on each of its targets (`planPart`): load the module, build `ctx` (`makeCtx`, with `ctx.options` = the config's `language` and a deep-frozen copy of its `buttons`), call `plan(target, src, ctx)`, check the answer (`checkPlan`). A part whose plan has no edit on any target (`chat-icons` without buttons) is `SAFE TO PATCH` and says `nothing to insert (<its first note>)` instead of `applied`. A module that does not load, a failed check or any exception from `plan()` on any target makes the whole part UNSAFE on every target; the other parts go on. The lines: `UNSAFE: <part>/<target>: <ErrorName>: <message>` for an exception of `plan()` or a failed check (`firstLine`: the name is left out for a plain `Error`, so the engine's own checks read `UNSAFE: <part>/<target>: <message>`); `UNSAFE: <part>: <reason>` when the part's module or `lib/layout.mjs` does not load (`module did not load: ...`, `lib/layout.mjs failed to load: ...`), which applies to every target.
+   **Per-feature degradation.** A plan may also answer `degraded: [{feature, reason}]`: optional features the part left out, the rest of its edits built (only `chat-media` has them: [`FEATURES`](#chat-media-webview)). `planPart` returns them as `[{target, feature, reason}]`. A part that is not UNSAFE prints one `  DEGRADED: <part>/<target>: <feature>: <reason>` per entry after the UNSAFE lines (problem lines, so they reach the Details of `--ensure`), its verdict gets ` (degraded: <features>)`, a build still writes it, and the run exits 1 (build, `--verify`, `--dry-run`): it needs a repair. Its fingerprint is recorded like any written target's, so `--ensure` reports it on the session the rebuild happens, as it does UNSAFE.
 5. **Assemble** each target (`assemble`): `run-plumbing` first if any built part asked for it, then the edits of each built part in part order, through one `applyEdits`. Every marker is recounted: a count that differs from the number of edits carrying it makes its owner UNSAFE, and assembly repeats without it.
-6. **Parse** each assembled target (`parseError`): webview with `new vm.Script(src)` and again with `"use strict";` in front (the bundle loads as a module); host inside the CommonJS wrapper `(function (exports, require, module, __filename, __dirname) {...})`. A failure on any target is `Fatal`: nothing is written to any target, exit 1. The engine does not look for the guilty part.
+6. **Parse** each assembled target (`parseError`): webview with `new vm.Script(src)` and again with `"use strict";` in front (the bundle loads as a module); host inside the CommonJS wrapper `(function (exports, require, module, __filename, __dirname) {...})`. **Parse isolation:** on a failure with more than one part built, the engine assembles once per part with that part left out (in memory); every part whose removal alone gives a clean assembly (marker counts right, every target parses) is refused, `UNSAFE: <part>/<target>: build does not parse with it (<parse error>)` (`<target>`: a failing target of that part), and the rest is assembled and parsed again. When no single removal helps (two parts that each break it, or only one part built): `UNSAFE: parse <target>: <error>` and `Fatal`, nothing is written to any target, exit 1. Either way nothing is written unless the assembled file parses.
 7. **Restore** a target that no enabled part touches but that has an `.orig`: only after the `.orig` passes the pristine guards and the parse check; otherwise it is left as it is, exit 1.
 8. **Write, host first, then webview** (`writeTarget`). The `.orig` is written first, from the pristine text in memory, then the target. Every file (targets, `.orig`, state files, `settings.json`) goes through `writeAtomic`: write `<file>.ccp-tmp-<pid>` beside it, read it back and compare sha1, rename over the file, retrying a rename refused with `EPERM`, `EBUSY` or `EACCES` up to 10 times, 100 ms apart. Any failure removes the tmp and leaves the file as it was. A failed host write takes the host parts out and rebuilds the webview once without them. A failed webview write after a good host write leaves the host patched; its inserts answer only `cc_*` requests, apart from `CC-OPEN`.
 9. A target whose enabled parts all failed and which has an `.orig` is left as it is: `[=] <target> left as it is: it still carries the build of a previous run`.
@@ -104,6 +105,10 @@ older build) is taken over, not refused. A file patched by v1 with its default
 button carries only names of this table, so it is not foreign; v1's custom
 buttons (`CC-BTN:usage`, `CC-BTN:my-cmd` and so on) are.
 
+`OPTIONAL_MARKERS` (engine) names the markers of chat-media's optional features
+(`CC-URL`, `CC-LINK`, `CC-MDIMG`, `CC-QUOTE`, host `CC-OPEN`) and the features each
+carries; `--status` reads it. It must agree with `FEATURES` in `parts/chat-media.mjs`.
+
 ## The part interface
 
 ```js
@@ -111,14 +116,14 @@ export default {
   id: "chat-media",              // = file name = entry in the engine's PARTS
   targets: ["webview", "host"],  // must equal the engine's MARKERS row
   plan(target, src, ctx) {       // src: the PRISTINE copy of the target; writes nothing
-    return { edits: [{ at, text }], requires: [], symbols: {}, notes: [] };
-    // or throw new ctx.LayoutError("what did not match")
+    return { edits: [{ at, text }], requires: [], symbols: {}, notes: [], degraded: [] };
+    // degraded is optional; or throw new ctx.LayoutError("what did not match")
   },
 };
 ```
 
 - `ctx` is frozen: `version, target, LayoutError, toolbar, toolbarError, options, once, count, lastBefore, firstAfter, matchBracket, escapeRe`; the helpers are bound to `src`. `toolbar` is the `Layout` of the pristine webview (for every target) or `null`, with `toolbarError` then. `options` is `{language, buttons}` from the config (`language` defaults to `"en"`, `buttons` to `[]`); parts read `ctx.options?.language ?? "en"`.
-- `checkPlan` requires: `edits` is a list of insertions `{at, text}` with `0 <= at <= src.length`; every `text` carries exactly one marker, and it is on this part's row for this target (by name or by family); `requires` is a subset of `["run-plumbing"]`.
+- `checkPlan` requires: `edits` is a list of insertions `{at, text}` with `0 <= at <= src.length`; every `text` carries exactly one marker, and it is on this part's row for this target (by name or by family); `requires` is a subset of `["run-plumbing"]`; `degraded`, when present, is a list of `{feature, reason}`, both non-empty one-line strings (else `degraded is not a list` or `degraded <i> is not {feature, reason} of one-line texts`, and the part is UNSAFE).
 - The default export of `chat-icons` also carries `validateButtons`: `--buttons <file>` checks the list with it before anything is written.
 - `run-plumbing` is impossible when `toolbar` is `null` or the panel's context is named `cc` or `ca` (its text declares both).
 - `symbols` and `notes` are returned but not printed; the `layout:` line of `--verify` shows the panel's names.
@@ -174,16 +179,18 @@ anchor @5154951, `afterSlashAt` @5155012, `signatureEnd` @5151926, `callPropsAt`
 
 Five anchor literals (`ANCHORS` in `parts/chat-media.mjs`), each exactly once in
 the pristine webview; a pristine webview that already contains `__cc` is refused.
+Four are checked up front (core); `.urlTransform||` only inside W3, so its miss
+leaves md links and md images out instead of refusing the part.
 
 | # | insert | anchor, derivation (window) | where | 2.1.280 |
 | --- | --- | --- | --- | --- |
-| W1 | `/*CC-HELP*/` + the helper block | `.codeBlockWrapper,children:[`; the code block component = last `function (ID)\(<props children>\)\{` within 400 before it; cross-check `pre:\(<props children>\)=>(ID)\(<code>,\{children:\1\}\)` within 2500 after the markdown component's body | before `function Zy0(`, top level | @3683376 |
+| W1 | `/*CC-HELP*/` + the helper block | `.codeBlockWrapper,children:[`; the code block component = last `function (ID)\(<props children>\)\{` within 400 before it; cross-check `pre:\(<props children>\)=>(ID)\(<code>,\{(?:[^{}]*,)?children:(ID)[,}]` within 2500 after the markdown component's body, group 3 equal to group 1 (other props of the element may come before `children:`) | before `function Zy0(`, top level | @3683376 |
 | W2 | `/*CC-CTX*/if(J)globalThis.__ccCtx=J;` | `` title:`Image blocked: ${ ``; the markdown component `H$` = last `function (ID)\(<props content, context>\)\{` within 3000 before it | start of `H$`'s body | @3682283 |
 | W3 | `/*CC-URL*/urlTransform:__ccUrl,` | react-markdown's call and the stock URL filter: see the block below the table | before `remarkPlugins:`; from 2.1.296 right after the spread `...F(a,b),`; from 2.1.301 right after the call's own `urlTransform:U,`; either way our key wins | @3682462 |
-| W4 | `/*CC-LINK*/if(__ccLink($,J,Z))return;` | first `onClick:\((ID)\)=>(ID)\(\1,(ID),(<ctx>\?\.fileOpener|ID)\)` within 1800 after `H$`'s body (from 2.1.282 the third argument is the chunk memo component's prop, checked against `{source:ID,fileOpener:<it>,` between the body and the click; from 2.1.296 the call and the handler take an optional fourth argument, the platform; from 2.1.319 the click stands in a link component of its own within 900 before `H$`, signature with `href:` and `fileOpener:`: the call must pass those two props, and the chunk component must draw it with its own `fileOpener` prop within 2500 after the body, `W4 link component call`); `function <handler>\((ID),(ID),(ID)(?:,ID)?\)\{` exactly once | start of the link handler `Jy0` | @3683252 |
+| W4 | `/*CC-LINK*/if(__ccLink($,J,Z))return;` | first `onClick:\((ID)\)=>(ID)\(\1,(ID),(<ctx>\?\.fileOpener|ID)(?:,[^()]*)?\)` within 1800 after `H$`'s body (from 2.1.282 the third argument is the chunk memo component's prop, checked against `\{(?=(?:[^{}]*,)?source:ID[,}])(?:[^{}]*,)?fileOpener:<it>[,}]` (both props, any order) between the body and the click; from 2.1.296 the call and the handler take further arguments, the platform first; from 2.1.319 the click stands in a link component of its own within 900 before `H$`, signature with `href:` and `fileOpener:`: the call must pass those two props, and the chunk component must draw it, `\(<link>,\{(?=(?:[^{}]*,)?href:)(?:[^{}]*,)?fileOpener:(ID)[,}]` within 2500 after the body with its own `fileOpener` prop, `W4 link component call`); `function <handler>\((ID),(ID),(ID)(?:,[^)]*)?\)\{` exactly once | start of the link handler `Jy0` | @3683252 |
 | W5 | `/*CC-MDIMG*/{let __ccR=__ccImg(q,U);if(__ccR)return __ccR}` | first `img:\(<props src, alt>\)=>\{` within 2500 after `H$`'s body | start of the `img` component | @3683031 |
 | W6 | `,/*CC-CODE*/__ccCodeBar($)` | the W1 anchor; the `]` matching its `[` (string-aware bracket scan) | before that `]`, after `<pre>` | @3683571 |
-| W7 | `/*CC-QUOTE*/blockquote:__ccQuote,` | `components:(?:\{|(ID),)` within 200 after the W3 react-markdown call (from 2.1.304 a memo name: see W3 from 2.1.304); the copy button `<jsx>\((ID),\{getText:\(\)=>(ID)\.current\?\.textContent\?\?"",className:<css>\.copyButton\}\)` right after the W1 anchor | first key of the components map | @3682493 |
+| W7 | `/*CC-QUOTE*/blockquote:__ccQuote,` | `components:(?:\{|(ID),)` within 200 after the W3 react-markdown call (from 2.1.304 a memo name: see W3 from 2.1.304); the copy button `(?<![.\w$])<jsx>\((ID),\{getText:` right at the end of the W1 anchor (window 0: the wrapper's first child); its props (`ctx.matchBracket` on that `{`) must close before W6's `]` and hold `[,{]className:<css>\.copyButton[,}]`. Only group 1 is used, so the `getText` body may be anything (2.1.330 made it a block) | first key of the components map | @3682493 |
 
 `(ID)` is `([\w$]+)`. `<props k1, k2>` (`props()` in the part) is a
 destructured parameter `{...}` holding those keys in any order among any other
@@ -195,8 +202,8 @@ must match exactly once, with `<md>` = the call's group 2, and its group 2 is th
 stock filter; its tail `.urlTransform||` is the anchor:
 
 ```
-(?<![.\w$])(ID)\((ID),\{(?:(remarkPlugins:)|\.\.\.(ID)\(ID,ID\),)
-function <md>\((ID)\)\{[\s\S]{0,600}?\1\.urlTransform\|\|(ID)
+(?<![.\w$])(ID)\((ID),\{(?:(remarkPlugins:)|\.\.\.(ID)\([^()]*\),)
+function <md>\((ID)[^)]*\)\{[\s\S]{0,600}?\1\.urlTransform\|\|(ID)
 ```
 
 **W3 from 2.1.296.** The call no longer spells `{remarkPlugins:` itself (group 3
@@ -207,8 +214,8 @@ stock filter). Two more lines, each exactly once, with `<plat>` = group 4 and
 `<stock>` = the stock filter:
 
 ```
-W3 platform options:  function <plat>\(ID,ID\)\{return [^{}]*\?\{remarkPlugins:ID,urlTransform:(ID)\}:\{remarkPlugins:ID,urlTransform:void 0\}\}
-W3 platform filter:   function <its group 1>\((ID),ID\)\{[^{}]*return <stock>\(\1\)\}
+W3 platform options:  function <plat>\([^)]*\)\{return [^{}]*\?\{(?:[^{}]*,)?urlTransform:(ID)(?:,[^{}]*)?\}:\{(?:[^{}]*,)?urlTransform:void 0[,}]
+W3 platform filter:   function <its group 1>\((ID)[^)]*\)\{[^{}]*return <stock>\(\1[,)]
 ```
 
 `__ccUrl` then falls back to the platform's filter instead of the stock one, so
@@ -226,7 +233,7 @@ a memo name), and `<plat>` comes
 from the destructure, which must stand within 1200 chars before the call:
 
 ```
-W3 platform destructure:  let\{remarkPlugins:ID,urlTransform:<U>\}=(ID)\(ID,ID\)
+W3 platform destructure:  let\{(?:[^{}]*,)?urlTransform:<U>[,}][^=]*?=(ID)\([^()]*\)
 ```
 
 The two platform lines above then apply to its group 1 unchanged. On every
@@ -252,6 +259,56 @@ taken over: the stock handler finds no file in it, and VS Code opens its own URL
 scheme from an extension webview by itself, in the window clicked in, where the
 extension's `/open` handler opens a tab with the prompt typed in.
 
+**What each derivation uses.** Every regex matches only what its insert needs;
+bodies, argument lists and prop order are bounded wildcards, stable tokens
+(string literals, CSS class names, prop names) and every correctness cross-check
+stay. Host H1/H2 are in the next section.
+
+| derivation | uses | matches |
+| --- | --- | --- |
+| channel guard | nothing (a shape guard) | `this.comms.connection.value` within 200 after `fileOpener={open:`; one `sendRequest(a,b,c,d=` |
+| W2 markdown component | name `H$`, body start, `context` local | `function X({...content:,context:...})` in any prop order, within 3000 before the image-blocked anchor |
+| W1 code block component | name, `children` local (W6) | `function X({...children:...})` within 400 before the W1 anchor |
+| W1 `pre:` cross-check | `jsx` (group 2) | `pre:` handing its own children to the code block, any props before `children:` |
+| css module | the CSS object | `X.codeBlockWrapper,children:[` within 64 |
+| jsxs | the name | `X("div",{...className:<css>.codeBlockWrapper` within 200 before the anchor, any props first |
+| hooks useRef | group 2 | `let t=V(null)` (`;` or `,`) within 200 after the code block's `{`, and `ref:t` before W6's `]` |
+| hooks useRef/useEffect | group 3 | `let a=V(null);E(()=>{` within 900 before `"Copy Link"`, `V` equal to the useRef above |
+| hooks useState/useCallback | groups 3, 5 | `[a,b]=S(null),c=C((` within 800 after `H$`'s body |
+| W3 react-markdown call | `<md>`, `<plat>`, the insert point | `X(Y,{remarkPlugins:` or `X(Y,{...P(<any args>),` within 2400 after `H$`'s body |
+| W3 filter, platform destructure, options, filter | stock filter, `<plat>`, platform filter; the last only cross-checks | any parameter list, any keys around `urlTransform:` |
+| W4 link onClick | handler (group 2); href and opener cross-checked | any arguments after the third |
+| W4 chunk prop, link component call | cross-checks only | `source:`, `href:` and `fileOpener:` in any order |
+| W4 handler signature | event, href, opener | any parameters after the third |
+| W5 markdown img | `src`, `alt` locals, body start | `img:({...src:,alt:...})=>{` within 2500 after `H$`'s body |
+| W6 | the `]` matching the W1 anchor's `[` | string-aware bracket scan |
+| W7 components / memo | the insert point | `components:{` or `components:B,` within 200 after the call; the memo object holds `img:(` |
+| W7 copy button | group 1 only | first child of the wrapper, any `getText`, `className:<css>.copyButton` among its props |
+
+**Optional features.** `FEATURES` groups the inserts. A LayoutError inside an optional feature's
+derivation drops that feature's edits and is recorded as `{feature, reason}`
+(the reason is the labelled message, `W7 copy button: ...`); any other error
+still refuses the part (its own bug is UNSAFE, not a degradation). A failure in
+core is a LayoutError for the whole part, as before.
+
+| feature (key) | inserts | left out when |
+| --- | --- | --- |
+| core | `CC-HELP` (W1), `CC-CTX` (W2), `CC-CODE` (W6); host H2: `CC-CAPS`, `CC-REVEAL`, `CC-READIMG`, `CC-PHOTOS`, `CC-PS` | never: the core anchors, the channel guard, W1, W2, W6, the `pre:` cross-check, css, jsxs, the hooks, H2 or a `__cc` in the pristine copy failing makes the part UNSAFE |
+| md links (`links`) | `CC-URL` (W3) + `CC-LINK` (W4) | W3 or W4 fails |
+| md images (`images`) | `CC-URL` (W3) + `CC-MDIMG` (W5) | W3 or W5 fails (W5 alone is useless: the stock filter drops a drive-path `src`) |
+| quote copy (`quote`) | `CC-QUOTE` (W7) | W7 fails; W7 shares the react-markdown call and its `components:` lookup with W3, so a call not found takes both W3 features and quote copy, and a memo without `img:(` takes quote copy |
+| file tabs (`tabs`) | host `CC-OPEN` (H1) | H1 fails; the five H2 handlers read none of H1's names (`uri`, `path`, `exists`), so the host plan then has five edits |
+
+`symbols` carries `markdown` only when W3 is built and `link` only when W4 is.
+
+**History.** Seven breaks in eight weeks (2.1.286, .296, .301, .304, .319, .326,
+.330), all in chat-media, each of which took the whole part down. 2.1.330 broke
+three anchors at once: W7 (the copy button's `getText` became a block), H2 (a
+`review_workspace_trust` branch now comes first in `processRequest`) and
+chat-files' F-manager (a comma expression). The hardening after it made the
+optional features degrade instead of refusing the part, and cut every anchor down
+to what its insert uses (What each derivation uses, above).
+
 **The helper block** (`assets/webview-helpers.js`, inserted by W1): only function
 declarations at the top level, nothing runs at load; full-line `//` comments and
 blank lines are dropped on insertion. Bundle names reach it only through
@@ -260,12 +317,19 @@ blank lines are dropped on insertion. Bundle names reach it only through
 | placeholder | derivation | 2.1.280 |
 | --- | --- | --- |
 | `__CC_JSX__` | `jsx` of the W1 `pre:` cross-check | `F` |
-| `__CC_JSXS__` | `(?<![.\w$])(ID)\("div",\{className:<css>\.codeBlockWrapper` within 200 before the W1 anchor; `<css>` from `(?<![.\w$])(ID)\.codeBlockWrapper,children:\[` within 64 | `R` |
-| `__CC_USEREF__`, `__CC_USEEFFECT__` | `\{let (ID)=(ID)\(null\);(ID)\(\(\)=>\{function` within 900 before `"Copy Link"`, groups 2 and 3 | `e`, `o` |
-| `__CC_USESTATE__`, `__CC_USECALLBACK__` | `\[(ID),(ID)\]=(ID)\(null\),(ID)=(ID)\(\(` within 300 after `H$`'s body, groups 3 and 5 | `p`, `$0` |
-| `__CC_URLFILTER__` | group 2 of the W3 filter regex | `$x1` |
-| `__CC_COPY__`, `__CC_CSS__` | the W7 copy button component (group 1) and the code block's CSS module (`<css>` of `__CC_JSXS__`) | `gN`, `uN` |
+| `__CC_JSXS__` | `(?<![.\w$])(ID)\("div",\{(?:[^{}]*,)?className:<css>\.codeBlockWrapper` within 200 before the W1 anchor; `<css>` from `(?<![.\w$])(ID)\.codeBlockWrapper,children:\[` within 64 | `R` |
+| `__CC_USEREF__` | the code block's own ref: `let (ID)=(ID)\(null\)[;,]` within 200 after the code block component's `{`, group 2; the code block must pass `ref:<group 1>` before W6's `]` (`hooks useRef`) | `e` |
+| `__CC_USEEFFECT__` | `let (ID)=(ID)\(null\);(ID)\(\(\)=>\{` within 900 before `"Copy Link"`, group 3; its group 2 must be `__CC_USEREF__` (`hooks useRef/useEffect`: a cross-check that the two hooks are the same bundle's) | `o` |
+| `__CC_USESTATE__`, `__CC_USECALLBACK__` | `\[(ID),(ID)\]=(ID)\(null\),(ID)=(ID)\(\(` within 800 after `H$`'s body, groups 3 and 5 | `p`, `$0` |
+| `__CC_URLFILTER__` | group 2 of the W3 filter regex, or from 2.1.296 the platform's filter (W3 platform options, group 1); `void 0` when W3 failed (md links and md images left out) | `$x1` |
+| `__CC_COPY__`, `__CC_CSS__` | the W7 copy button component (group 1), `void 0` when quote copy is left out; the code block's CSS module (`<css>` of `__CC_JSXS__`) | `gN`, `uN` |
 | `__CC_LANG__` (in `__ccTxt`, outside `__ccB()`) | the configured language | `en` |
+
+`OPTIONAL_NAMES` (`urlFilter`, `copyButton`) are the only names `helpersText` takes
+as `null`, substituted as `void 0`; any other missing name is a TypeError, and a
+placeholder left after substitution is a LayoutError. Only `__ccUrl` reads
+`urlFilter` and only `__ccQuote` reads `copy`, and the build wires neither in
+then (no `CC-URL`, no `CC-QUOTE`), so nothing reads the `void 0`.
 
 Channel guard: `this.comms.connection.value` within 200 chars after
 `fileOpener={open:`, and `sendRequest\((ID),(ID),(ID),(ID)=` exactly once.
@@ -314,7 +378,20 @@ host that already contains `__cc` is refused.
 | place | regex | names | inserts |
 | --- | --- | --- | --- |
 | H1, folder branch of `openFile` | `let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{(?:\2\.commands\.executeCommand\("revealInExplorer",\1\)|[\w$]+\(\2\.commands\.executeCommand\("revealInExplorer",\1\)\));return\}\}catch\{((?:\4=!1)?)\}` | uri = group 1 (`W`), path = group 3 (`z`); exists flag = group 4, catch body = group 6 (from 2.1.284, see below) | `CC-OPEN` right after the match (@3479274) |
-| H2, start of `processRequest` | `async processRequest\(([\w$]+),([\w$]+)\)\{if\(\1\.request\.type==="get_current_selection"\)` | request = group 1 (`$`) | right after `{` (@3470874): `CC-CAPS`, `CC-REVEAL`, `CC-READIMG`, `CC-PHOTOS`, `CC-PS` in this order (`H2_ORDER`) |
+| H2, start of `processRequest` | `async processRequest\(([\w$]+),([\w$]+)\)\{(?=[^]{0,2000}?\1\.request\.type==="get_current_selection")` | request = group 1 (`$`) | right after `{` (@3470874): `CC-CAPS`, `CC-REVEAL`, `CC-READIMG`, `CC-PHOTOS`, `CC-PS` in this order (`H2_ORDER`) |
+
+Uses: H1 - uri (group 1), path (group 3), the exists flag (group 4) and the
+catch body (group 6) for the pairing check, the end of the match; H2 - the
+request parameter and the end of the signature, nothing of the body. H2 is core
+(checked first; failure = part UNSAFE); H1 is optional (file tabs): without it the
+host plan has the five H2 edits and no `CC-OPEN`, and `symbols` lacks `uri`,
+`path` and `exists`.
+
+**H2 from 2.1.330.** `processRequest` no longer starts with the
+`get_current_selection` comparison: a `review_workspace_trust` branch comes
+first. H2 now asks only for that comparison within 2000 chars of the signature
+(a lookahead, nothing captured from it); the other `processRequest` of the
+bundle is a switch with no such comparison in reach.
 
 **H1 from 2.1.284.** The uri line also declares an exists flag and the catch clears
 it: `let z=K1.Uri.file(W),G=!0;try{...}catch{G=!1}`; after a failed
@@ -455,11 +532,19 @@ right after the statement that follows the anchor `{hostReportsDocumentCloses:!0
 (`q=new n61(G,U);` in 2.1.283: the session manager and the window context; the
 class is `y61`/`C61`/`r61`/`n61` in 280-283, the start function `uX5`/`BY5`/`mY5`/`sY5`).
 F2 `/*CC-FILES*/` + `assets/files-helpers.js` at the end. Guards: the anchor once;
-the statement `^([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\);` right after it;
+the statement `^([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\)[;,]` right after it (F-manager; uses groups 1, 2, 4);
 `,<q>=void 0,` and `,<U>=new ` within 300 chars before the anchor; `activeSession=`
 within the first 3000 chars of the manager class; the window row class
 `class X{type;content;parentToolUseId;sdkParentToolUseId;` once; `"ReadCoalesced"`
 present and `input:{fileReads:` once; no `__cc`.
+
+**F-manager from 2.1.330.** The statement no longer ends in `;`: it goes on as a
+comma expression, `c=new Rge(l,d),KHt(document);`. `CC-SESS` still goes right
+after the `;` or `,`. After a comma, the insert's first assignment ends that
+expression and the rest (`KHt(document);`) follows as a statement of its own, in
+the same order. That is safe because the statement is a plain expression (the
+binding is declared earlier, F-binding), never a declaration list, so the split
+cannot turn into `let ...,x;`.
 
 Runtime: `__ccFilesBoot` adds one fixed button (top right, `z-index:9999`) unless
 `window.IS_SESSION_LIST_ONLY` or chat-media's helpers are missing. Its texts come from `__ccFilesLabels`. The panel reads
@@ -522,25 +607,30 @@ then:
 
 - after a build that wrote: `rebuilt for <versions>; reload the VS Code window to see it (Ctrl+Shift+P -> Developer: Reload Window).`
 - with parts left UNSAFE: `Not applied (UNSAFE): <parts>; ask Claude to fix the Claude Code chat patch.`
-- with any other problem: `A problem at session start; ask Claude to check the Claude Code chat patch.`
-- after either of the last two: `Details: <every problem line, joined by " | ">` (the UNSAFE lines, the ledger, the lock, the config, v1's refusal, `[!]` lines).
+- with parts built without some features: `Partly applied (DEGRADED): <part> (<features>); ask Claude to fix the Claude Code chat patch.` After a `Not applied` sentence it ends at the features, without a second ask: `Partly applied (DEGRADED): chat-media (quote copy).`
+- with any other problem and nothing UNSAFE or DEGRADED: `A problem at session start; ask Claude to check the Claude Code chat patch.`
+- after any of the last three: `Details: <every problem line, joined by " | ">` (the UNSAFE and DEGRADED lines, the ledger, the lock, the config, v1's refusal, `[!]` lines).
 
-The first sentence and one of the others can stand together. Nothing is printed
+The first sentence and the others can stand together. Like UNSAFE, DEGRADED is
+reported on the session the rebuild happens; later sessions stay silent until
+something changes (the cache). Nothing is printed
 when every fingerprint matches, and nothing while the config is `paused`.
 On any other platform the message is the `Windows and Linux only for now: ...` line.
 
 ## Reading the output in full
 
 - `  <part>: SAFE TO PATCH` - the trial build of that part passed every check (`(dry run)` after it under `--dry-run`). `    chat-icons: nothing to insert (no buttons configured; --buttons <file> adds them)` under it: enabled without buttons, not an error.
+- `  DEGRADED: <part>/<target>: <feature>: <reason>` (one per left-out feature, after the UNSAFE lines), with `  <part>: SAFE TO PATCH (degraded: <features>)` (`SAFE TO PATCH (dry run) (degraded: ...)` under `--dry-run`) or, from a build, `  [+] <part> applied (degraded: <features>)` - the part is built without those optional features (md links, md images, quote copy, file tabs); the reason is the LayoutError of the derivation that failed (`W7 copy button: ...`, `W4 link onClick: ...`, `W3 anchor: ...`, `H1 openFile folder branch: ...`). Exit 1. Self-repair, as for UNSAFE: the feature's anchor moved.
 - `  UNSAFE: <part>/<target>: <ErrorName>: <message>` - the part is left out of the build on every target; the others are built. `LayoutError` means an anchor or a derivation did not match the new build (`anchor '("/compact",[])' found 0 times (expected exactly 1)`, `H2 processRequest: /.../ matched 0 times`): self-repair. Any other error name (`TypeError`, `RangeError`) is the part's code meeting a build it does not understand: the same. A plain `Error` prints no name: `UNSAFE: <part>/<target>: <message>`, as in the engine's own checks (`marker count after assembly differs from its edits`, `the host write failed`) and in `chat-icons/webview: buttons[<i>].<field>: <why>` (the config's buttons).
 - `  UNSAFE: <part>/<target>: target refused: <reason>`, after a `  REFUSED <target>: <reason>` line - the file itself is refused, not an anchor. `foreign CC markers <list>`: another tool wrote `/*CC-...*/` markers; with the `.orig` present, `--revert` throws them away and names them, then build. Without an `.orig`, `--revert` refuses that target (`[!] <target> carries CC markers (<list>) but <file>.orig is missing - reinstall the extension`, exit 1) and still sets `paused`: reinstall the extension, then build (the build also clears `paused`). `... carries CC markers but ... .orig is missing`, `the pristine copy carries CC markers ...` or `the pristine copy has sha1 ..., the ledger says ...`: the pristine copy is not the extension's original; stop, tell the user, reinstalling the extension gives a clean one.
 - `  UNSAFE: <part>: <reason>` - the part's module or `lib/layout.mjs` does not load, so the part is out on every target: `  UNSAFE: <part>: module did not load: <error>` or `  UNSAFE: <part>: lib/layout.mjs failed to load: <error>`. A file of the skill itself is broken.
-- `  UNSAFE: parse <target>: <error>` followed by `  Fatal: <target> does not parse after the build - nothing written to any target` - no per-part verdict; nothing is written anywhere. To find the part whose inserts break the parse, run `--disable <id> --dry-run` once per enabled part: those runs write nothing, and the one whose `Fatal` goes away names the part. Then self-repair for that part, on the user's word (`SKILL.md`, When something breaks).
+- `  UNSAFE: <part>/<target>: build does not parse with it (<parse error>)` - the assembled target did not parse, and leaving out that part alone made every target parse: the part is out, the rest is written (step 6). Self-repair for that part.
+- `  UNSAFE: parse <target>: <error>` followed by `  Fatal: <target> does not parse after the build - nothing written to any target` - no single part's removal made it parse (two parts that each break it, or only one part built); nothing is written anywhere. The engine already tried leaving out each part in turn, so `--disable <id> --dry-run` per part finds nothing new; with one part built, that part is the one. Then self-repair, on the user's word (`SKILL.md`, When something breaks).
 - `  layout: not found: <reason>` - the composer panel was not recognised; `context-meter` and `chat-icons` (with buttons) are UNSAFE with the same reason; `chat-media`, `chat-mark` and `chat-files` do not depend on it.
 - `ledger <path> is unreadable ...` - see the ledger above. Run the command once more (a sync client can hold the file for a moment); if it stays, tell the user and do not delete the ledger yourself: it holds the sha1 guard of every version. `--revert` still works and prints `ledger unreadable: .orig restored without the sha1 check (<path>)` once.
 - `  [!] <installation folder>: <reason>` (a build, `--verify`, `--ensure`) or `  [!] <installation folder> <target>: <reason>` (`--revert`) - a file of that installation could not be read or written, usually one held by another process or an old version folder VS Code is deleting. Only that installation (or that target) is skipped; the others are built or restored; exit 1. Run the command again later. `  [!] <target>: <reason>` inside a build is a failed write of that target: the file is as it was.
 - `  [-] removed a lock left by a run that is no longer running (pid <n>)` - an earlier run was killed while holding the lock; nothing to do.
-- A build prints per target `[w] <target> written: <parts>`, `[=] <target> unchanged: <parts>`, `[-] <target> restored from <file>.orig, which is removed` or `[=] <target> left as it is: it still carries the build of a previous run`, then `[+] <part> applied` per part (or `[=] chat-icons: nothing to insert (...)`). A build without `--dry-run` that got past the ledger and the config ends with `Reload VS Code to see the change`, also after a parse `Fatal` (nothing was written) or an UNSAFE part; without a `[w]` or `[-]` line a reload changes nothing.
+- A build prints per target `[w] <target> written: <parts>`, `[=] <target> unchanged: <parts>`, `[-] <target> restored from <file>.orig, which is removed` or `[=] <target> left as it is: it still carries the build of a previous run`, then `[+] <part> applied` per part (`[+] <part> applied (degraded: <features>)` for a degraded one, or `[=] chat-icons: nothing to insert (...)`). A build without `--dry-run` that got past the ledger and the config ends with `Reload VS Code to see the change`, also after a parse `Fatal` (nothing was written) or an UNSAFE part; without a `[w]` or `[-]` line a reload changes nothing.
 - `--verify` prints per installation `version <v>: in the ledger (<date>)` or `not in the ledger`, per target `clean` or `patched (<markers>)`, `.orig present|absent` and `pristine sha1 <12 hex> = ledger` (or `!= ledger <12 hex>`), and the `layout:` line with the panel's derived names. `[dry-run] would write <target>` means the build differs from the file on disk - after a skill update, a config change or a new extension build; it is not an error. `config: paused (--revert); below is what an explicit build would do` heads it while paused.
 
 `--status` shows what is on disk: the `config:` line (`<path>` or `none, defaults`,
@@ -555,6 +645,10 @@ the file differ from the config (found: ...) - an UNSAFE part, or the build of a
 previous run` follows an UNSAFE part or a build left from a previous run (also
 after a skill update or a config change, until the next build). After `--revert`
 it shows on every target (`found: none`) and means only that the config is paused.
+`note: <part> is built without <features> (DEGRADED; missing <markers>)` follows
+a part present in the file whose missing markers are all optional ones
+(`OPTIONAL_MARKERS`): `note: chat-media is built without quote copy (DEGRADED;
+missing CC-QUOTE)`.
 With no installation found `--status` prints no installation line and still exits
 0: use `--where`, which says `no Claude Code installation under <path>` (on Linux
 with a note that only the Remote-SSH server copy is patched, not desktop VS Code) and exits
@@ -583,17 +677,17 @@ planned.
 | --- | --- |
 | `tests/run.mjs` | the only runner |
 | `layout.test.mjs` | T-E20: `Layout` on the fixture, the panel anchor renamed or doubled, `applyEdits` order, `ctx` helpers and options, the fixture loader |
-| `engine.test.mjs` | T-E2..T-E25: the engine with fake parts from `tests/fixtures/fake-parts/<set>/`; the `--ensure` message, the unreadable ledger and the one-read merge, one installation's failure, the lock of a finished run |
+| `engine.test.mjs` | T-E2..T-E28: the engine with fake parts from `tests/fixtures/fake-parts/<set>/`; the `--ensure` message, the unreadable ledger and the one-read merge, one installation's failure, the lock of a finished run. T-E10: a part that breaks the parse is `Fatal` only when it is the only part; beside another part it is `build does not parse with it`. T-E19: the host-syntax `--ensure` case with that part alone. T-E26 (set `degraded`): `DEGRADED` lines, `SAFE TO PATCH (degraded: ...)`, `--verify`/`--dry-run` exit 1, the build writes, `--ensure` says `Partly applied` alone and beside an UNSAFE part, the `--status` note. T-E27 (`bad-degraded`): an invalid `degraded` makes the part UNSAFE. T-E28 (`parse-break`): parse-failure isolation, and `Fatal` for a single part and for two breaking parts |
 | `config.test.mjs` | T-C1..T-C10: the base install without a config, `language` and `buttons` kept through every write and handed to the parts, the fingerprint of the code, the `hook:` line, v1 refused in every form, Windows only, the project-copy warning, chat-icons without buttons |
 | `cm-regression.test.mjs` | T-E1: the ring alone writes v1's webview byte for byte (2.1.280 reference with `index.v1.js` only), and the Russian tooltips |
 | `foreign.test.mjs` | T-N1..T-N4, T-N8, T-N9, T-N11: foreign patchers (`tests/lib/xpatch.mjs`), a file v1 patched, the `CC-ICON:*` family against v1's `CC-BTN:<id>` |
-| `media.test.mjs` | T-M1..T-M5 (T-M3b: W3 on the spread options call of 2.1.296 and its refusals; T-M3c: W3 on the explicit `urlTransform:` of 2.1.301 and its refusals; `W4 on the link component`: a wrong prop in the click or at the call site is refused, 2.1.319; H1 with the reveal call bare or wrapped in a helper, 2.1.326), T-M7 and chat-media's T-N5, T-N6, T-N10: anchors, H1 with and without the exists flag (half a flag refused, `CC-OPEN` reads the flag), label tables in both languages, host capabilities (Photoshop found or not, not Windows), NTFS-stream refusals; T-M5 runs the card's effects in a small hook runtime with a fake `IntersectionObserver` (capabilities that come late, the 5/15/60 s re-ask) |
+| `media.test.mjs` | T-M1..T-M10 (T-M1: every anchor once and `degraded []`; T-M3b: W3 on the spread options call of 2.1.296, on the fixture or the 2.1.296 sibling, its refusals leave md links and md images out; T-M3c: W3 on the explicit `urlTransform:` of 2.1.301, same; `W4 on the link component`: a wrong prop in the click or at the call site leaves md links out, 2.1.319; H1 with the reveal call bare or wrapped in a helper, 2.1.326; T-M7: W7, and a moved components map or copy button leaves quote copy out), T-N5/T-N6 (renamed or doubled: a core anchor refuses the part, `.urlTransform||` and H1 degrade; H2 whole-site renamed or doubled refuses), T-N10 (reference only: a core derivation throws, an optional one degrades, a loosened one still matches): anchors, H1 with and without the exists flag (half a flag leaves file tabs out, `CC-OPEN` reads the flag), label tables in both languages, host capabilities (Photoshop found or not, not Windows), NTFS-stream refusals; T-M5 runs the card's effects in a small hook runtime with a fake `IntersectionObserver` (capabilities that come late, the 5/15/60 s re-ask). T-M8: `helpersText` with missing names, per-feature degradation (W7, W4, W5, W3, H1 mangled: only that feature out, the cards stay, the build parses), core sites still throw. T-M9: must still match (21 harmless variants of the webview anchors give the same names and `degraded []`), must reject (10 optional, 3 core), H2 variants. T-M10, the regression oracle: every sibling fixture 2.1.287..2.1.330 plans both targets with `degraded []`, the full marker row, builds that parse |
 | `host-harness.test.mjs` | T-M4, the host harness |
 | `icons.test.mjs` | T-I1..T-I6 and chat-icons' T-N5, T-N6, T-N10: points and texts, no buttons, what each kind of button asks for, Russian, the escape fuzz (quotes, `*/`, a fake marker, `</script>`, U+2028, backtick, `${`), `validateButtons` |
 | `mark.test.mjs` | T-K1..T-K8: chat-mark on every fixture version found beside `CCP_FIXTURES`, its pure functions, the card hooks and the viewer in a small fake DOM, both languages |
-| `files.test.mjs` | T-F1..T-F7: chat-files on every fixture version found, `__ccFilesCollect` on hand-made rows and, when present, on recorded window rows (`messages` beside the fixture folders), the button and the panel |
+| `files.test.mjs` | T-F1..T-F7: chat-files on every fixture version found (the F-manager statement ending in `;` or, from 2.1.330, `,`), `__ccFilesCollect` on hand-made rows and, when present, on recorded window rows (`messages` beside the fixture folders), the button and the panel |
 | `attention.test.mjs` | A-1..A-8: chat-attention's marked lines (❓, 👀, ⚠), the whole chat in order without subagents, both label tables, the button and the list in a small fake DOM (open, jump, stays open, follows the chat, the button, × and Esc close it), the jump itself, and the guards A1-A3 on the fixture |
-| `integration.test.mjs` | T-J1..T-J10: the real parts through the real engine in a sandbox; T-J7 builds the five parts other than the experimental chat-attention on every version found beside `CCP_FIXTURES` |
+| `integration.test.mjs` | T-J1..T-J11: the real parts through the real engine in a sandbox; T-J2: H2 broken keeps chat-media UNSAFE in a build and `--ensure`, H1 broken is degraded file tabs without `CC-OPEN`; T-J7 builds the five parts other than the experimental chat-attention on every version found beside `CCP_FIXTURES`; T-J11: the W7 site mangled, through `--ensure`, `--verify`, a build and `--status`, exit 1 |
 | `mirror.test.mjs` | `tools/mirror.mjs`: the mirror, the tree comparison, its guards, links and junctions, the CLI exit codes |
 | `remote.test.mjs` | R-1..R-10, VS Code Remote-SSH: the Linux lookup (`-linux-` folders under `~/.vscode-server/extensions` only; Windows never looks there), the `//@win32` / `//@posix` asset variants (the Windows text is the asset without the posix blocks), POSIX paths in blocks, links, images and the files panel, plan() with `platform: "linux"` (only `CC-HELP`, `CC-REVEAL`, `CC-READIMG` differ), and the Linux host snippets on real files, with fixed names and with the names plan() derives from the fixture: caps, read_image with the 100 MB ceiling, reveal inside and outside the workspace; R-10 the Linux no-installation line and the warning for a `node` under `~/.vscode-server` at `--install-hook`. On Linux it stands in for the Windows-only host tests of `host-harness.test.mjs` |
 | `prose.test.mjs` | the sentences of `SKILL.md` that carry a rule an agent must not lose |
@@ -627,5 +721,5 @@ CCP_FIXTURES="<fixture folder>" node "<skill folder>/tests/run.mjs" "<skill fold
   - `"revealInExplorer"` and `"get_current_selection"`: `integration.test.mjs` (T-J2) and `media.test.mjs` (T-N5/T-N6 host); `media.test.mjs` also expects `async processRequest(` exactly twice in the host, on any fixture.
   All but xpatch's fail until their literal follows the anchor; xpatch's stays green and proves nothing.
 - Read the summary lines at the end (`tests N`, `pass N`, `fail N`, `skipped N`): a run with `tests 0` ran nothing. Always go through `run.mjs`; it strips `NODE_TEST_CONTEXT`, which makes a nested `node --test` report to a parent that is not listening and silently run nothing.
-- The whole suite takes several minutes (about 280 tests; a slow machine or a busy disk can double it): run it in the background rather than inside a two-minute tool timeout. It needs Node 20.10 or newer (`--test-concurrency`).
+- The whole suite takes several minutes (about 320 tests; a slow machine or a busy disk can double it): run it in the background rather than inside a two-minute tool timeout. It needs Node 20.10 or newer (`--test-concurrency`).
 - `CCP_PARTS_DIR` (a different parts folder) is a test seam; `--status` and `--where` say when it is set. The engine's `run(argv, env, io)` takes a test seam `io` (`writeFile`, `lockWaitMs`, `platform`, `node`) that the CLI never sets.

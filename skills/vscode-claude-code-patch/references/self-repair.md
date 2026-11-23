@@ -1,9 +1,14 @@
-# Self-repair: a part is UNSAFE on a new extension build
+# Self-repair: a part is UNSAFE or DEGRADED on a new extension build
 
 `--verify`, a build or the hook's message says `UNSAFE: <part>/<target>: ...` after the Claude Code
 extension updated: the new build rewrote code an anchor points at. The repair goes into a staging
 copy of the skill, is tested there against a fixture of the new version, and only then replaces
 the installed skill folder. The parts that passed keep working the whole time.
+
+`DEGRADED: <part>/<target>: <feature>: <reason>` (hook: `Partly applied (DEGRADED)`) is repaired
+the same way: the part is built without that feature, and its reason names the derivation that
+no longer matches (`W7 copy button: ...`). Every step below applies; at step 7 and step 10 the part
+must say `SAFE TO PATCH` with no `(degraded: ...)` and no `DEGRADED` line.
 
 **Start only on the user's word:** they asked you to fix or restore the patch (or a part of it), or
 said yes when you offered the repair. A request to check ("is the patch still safe on this
@@ -72,11 +77,19 @@ STAGE="$BASE/staging/vscode-claude-code-patch"; FX="$BASE/fixtures/$VER"
    [layout-recovery.md](layout-recovery.md#3c-the-extension-host-extensionjs)); on Linux its
    Windows-only skips are allowed, and `tests/remote.test.mjs` must then pass alone with `skipped 0`:
    it runs the Linux host snippets with the names plan() takes from the new fixture.
+   **Green on every stored fixture, not only the new one.** Fixtures of earlier versions kept
+   beside `FX` (`$BASE/fixtures/<version>`, from earlier repairs) are built too: `T-M10` (the
+   versions it lists, 2.1.287 to 2.1.330) must plan each with no degraded feature, and `T-J7` builds
+   every one found. A re-learned anchor that matches the new build but loses an old one is a
+   regression, not a fix. Do not delete old fixtures to make the run green.
+   **Stop after two or three failed rounds on the same failure** and report to the user what
+   fails, what you tried and the last output. Later fix rounds tend to break code that worked;
+   do not keep patching.
    Run the suite only in `STAGE` and only through `tests/run.mjs`: it refuses an engine under
    `~/.claude` or `~/.agents/skills` or the one the hook runs, and a test file started with
    `node --test` directly fails at import (`tests/lib/sandbox.mjs: not isolated - ...`).
 7. **`--verify` from staging:** `node "$STAGE/claude_code_patch.mjs" --verify` - every enabled part
-   `SAFE TO PATCH`. It reads the real installation and writes nothing.
+   `SAFE TO PATCH`, none `(degraded: ...)`. It reads the real installation and writes nothing.
 8. **Save the diff for upstream** while the live folder still holds the old code (diff exits 1
    when there are differences; that is expected):
    `diff -ru "$SKILL" "$STAGE" | sed -e "s#$SKILL#a#g" -e "s#$STAGE#b#g" > "$BASE/fix-$VER.diff"`.
@@ -92,11 +105,11 @@ STAGE="$BASE/staging/vscode-claude-code-patch"; FX="$BASE/fixtures/$VER"
 12. **Offer to send the fix upstream.** The repair lives only in this installed copy: the next
     `npx skills update` replaces the folder with the published version, and if that version does
     not carry the fix yet, the next session start rebuilds (the skill's files changed) and the part
-    is UNSAFE again; the hook says so. Show the user the issue text and the diff first (the diff
+    is UNSAFE (or DEGRADED) again; the hook says so. Show the user the issue text and the diff first (the diff
     holds short pieces of the extension's minified code around the anchors), then ask. On their
     yes, open an issue at
     https://github.com/warodan/vscode-claude-code-patch/issues with the extension version, the
-    UNSAFE lines, the platform the fix was made and tested on (Windows or a Linux server: the
+    UNSAFE or DEGRADED lines, the platform the fix was made and tested on (Windows or a Linux server: the
     other one's host tests did not run) and `fix-<version>.diff`: with the GitHub CLI,
     `gh issue create --repo warodan/vscode-claude-code-patch --title "UNSAFE on <version>: <part>" --body-file <a file with the text and the diff>`;
     without it, give the user the text to paste. Nothing is sent without their yes.

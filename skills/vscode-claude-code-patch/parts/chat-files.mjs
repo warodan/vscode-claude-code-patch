@@ -25,7 +25,13 @@ export default {
   plan(target, src, ctx) {
     if (target !== "webview") throw new ctx.LayoutError(`chat-files: unsupported target ${target}`);
     const at = derive(ctx, "F-anchor", () => ctx.once(ANCHOR)), end = at + ANCHOR.length;
-    const m = /^([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\);/.exec(src.slice(end));
+    // The manager statement ends in `;` up to 2.1.327; from 2.1.330 it continues as a
+    // comma expression (`c=new Rge(l,d),KHt(document);`). CC-SESS goes right after the
+    // `;` or `,`: after a comma it ends that expression with its own first assignment
+    // and the rest (`KHt(document);`) follows as a statement of its own, in the same
+    // order. The statement is a plain expression (the binding is declared earlier,
+    // F-binding), never a declaration list, so the split cannot turn into `let ...,x;`.
+    const m = /^([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\)[;,]/.exec(src.slice(end));
     guard(ctx, "F-manager", m);
     const before = src.slice(Math.max(0, at - 300), at);
     guard(ctx, "F-binding", before.includes(`,${m[1]}=void 0,`));

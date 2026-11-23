@@ -81,7 +81,7 @@ to the line. The list stays empty until your agent is told to start such lines w
 | Add-on | **up to five composer buttons of your own** |
 | Where it works | **Windows, VS Code with the Claude Code extension; a Linux server in a VS Code Remote-SSH window** |
 | Survives extension updates | **yes, a SessionStart hook re-applies it** |
-| When an update breaks a part | **that part is left out, the rest keep working, your agent repairs it** |
+| When an update breaks a part | **that part (or just one of its features) is left out, the rest keep working, your agent repairs it** |
 | Undo | **`--revert`, byte for byte from the pristine copy** |
 | Labels | **English or Russian** |
 | Requires API keys | **no** |
@@ -337,13 +337,16 @@ flowchart LR
    from anchors that must occur exactly once, and refuses rather than guesses. Every edit is an
    insertion marked `/*CC-...*/`, and every build starts from the pristine copy, never from a patched file.
 4. **Parse before writing, write atomically.** Each assembled file is parsed; if one does not parse,
-   nothing is written anywhere. The pristine copy is saved as `.orig` first, then each file goes to a
+   the part that breaks it is left out (`UNSAFE`) and the rest is written; when no single part is to
+   blame, nothing is written anywhere. The pristine copy is saved as `.orig` first, then each file goes to a
    temporary copy that is read back, checked by sha1 and renamed over the original. A ledger keeps the
    pristine sha1 of each extension version, and a "pristine" copy that disagrees is refused.
 5. **A broken part is left out, not forced.** When a new extension build moves code one part depends
-   on, that part is `UNSAFE` and skipped; the others are built and keep working.
+   on, that part is `UNSAFE` and skipped; the others are built and keep working. When only an optional
+   feature breaks (markdown links or images to drive paths, the quote copy button, images opening in a
+   VS Code tab), the part is built without it and says `DEGRADED`; the cards keep working.
 6. **Self-repair, tested before it is applied.** Your agent repairs the part in a staging copy under
-   `%LOCALAPPDATA%` (on a Linux server `${XDG_STATE_HOME:-~/.local/state}`), runs the skill's suite of about 300 tests against a copy of the new build, checks
+   `%LOCALAPPDATA%` (on a Linux server `${XDG_STATE_HOME:-~/.local/state}`), runs the skill's suite of about 320 tests against a copy of the new build, checks
    `--verify`, and only then replaces the installed skill. It saves the diff and offers to send it here
    as an issue, so the fix reaches everyone; nothing is sent without your yes.
 
@@ -354,7 +357,7 @@ the background. On the everyday path it compares a few file fingerprints and exi
 bundle. It rebuilds when the extension version changed, when your config changed, or when the skill's
 own files changed, which is how an `npx skills update` or a repair takes effect at the next session
 start. When it has something to say, it sends one message your agent sees: rebuilt, reload the window;
-or a part is `UNSAFE`, ask Claude to fix the chat patch. A lock keeps two windows starting at once from
+or a part is `UNSAFE` (or `DEGRADED`), ask Claude to fix the chat patch. A lock keeps two windows starting at once from
 writing the same file, and the hook never fails a session start. After `--revert` it stays silent and
 re-applies nothing until you build again. A restored patch appears at the **next window reload**; the
 update asks for one anyway.
@@ -417,7 +420,8 @@ vscode-claude-code-patch/                  # the repository
   `/a/b...` path, `file:///` included). By default the extension tells Claude to
   write workspace-relative links, which get no card. That is what the `CLAUDE.md` rule is for.
 - **An extension update can take a part out until it is repaired.** A build that moves code a part
-  depends on makes that part `UNSAFE`; the rest keep working. A repair lives in your installed copy
+  depends on makes that part `UNSAFE`, or, for an optional feature of the image cards (links, markdown
+  images, quote copy, file tabs), leaves out only that feature (`DEGRADED`); the rest keep working. A repair lives in your installed copy
   until it is published here, and an `npx skills update` to a version without it brings the `UNSAFE`
   back.
 - **Every change shows after Developer: Reload Window.** The chat is already loaded by the time a

@@ -25,6 +25,7 @@ What the message says:
 - `<label>: /re/ not found within N chars before|after P` - the anchor is there, but the derived piece is not within the window: its shape changed, or it moved farther away.
 - `<label>: /re/ matched N times (expected exactly 1)` - a whole-file regex (host H1, H2, the W3 filter, the W4 handler signature, `sendRequest`) no longer matches exactly once.
 - Any error name other than `LayoutError` (`TypeError`, `RangeError`) - the part's code broke on the new build; read the part at the step the message names.
+- `DEGRADED: chat-media/<target>: <feature>: <label>: ...` - the same messages for an optional feature's derivation (W3, W4, W5, W7, H1); the family is chosen by target as for UNSAFE.
 
 Rule out the cheap cause first. When the anchor is found and one derived name
 is not, it is usually a minified name the regex cannot spell, not a
@@ -245,9 +246,9 @@ whole-file guards check that function and the Windows link filter it hands out (
 its components map by name, `components:B,`, a memo built above it: W7 then
 inserts into that memo (`W7 components memo`). W7 (the quote's copy button)
 looks for `components:{` or `components:B,` within 200 chars after that call and for the code
-block's copy button right after the W1 anchor: a W3 failure hides W7, fix W3 first.
-W3 itself needs that `components:` (the end of the call's own keys), so a
-`W7 markdown components` error stops W3's later guards too.
+block's copy button right after the W1 anchor. The call and that `components:` lookup are shared:
+when either fails, md links, md images and quote copy all degrade with the same reason; fix that
+first. A failure further on in W3 leaves W7 alone, and the other way round.
 
 From 2.1.319 W4's click no longer follows `H$`: a link is a component of its own
 within 900 chars before `H$` (signature with `href:` and `fileOpener:`). Probe
@@ -263,7 +264,7 @@ through the host harness before anything is written. The two places are whole
 regexes (`HOST_RES` in `parts/chat-media.mjs`), each exactly once:
 
 - H1 - the folder branch of the host's `openFile`: `let U=V.Uri.file(P);try{if(F.statSync(P).isDirectory()){V.commands.executeCommand("revealInExplorer",U);return}}catch{}`; from 2.1.284 with an exists flag, `let U=V.Uri.file(P),G=!0;try{...}catch{G=!1}` (group 4 the flag, group 6 the catch body; `planHost` takes both or neither, and `CC-OPEN` then acts only when the flag is set). From 2.1.326 the reveal call is wrapped in a helper, `{X(V.commands.executeCommand("revealInExplorer",U));return}`; H1 takes both. `CC-OPEN` goes right after the catch; groups 1 and 3 are the uri and the path.
-- H2 - the start of the host's own request handler: `async processRequest(R,C){if(R.request.type==="get_current_selection")`. The five request handlers go right after `{`; group 1 is the request.
+- H2 - the start of the host's own request handler: `async processRequest(R,C){if(R.request.type==="get_current_selection")`; from 2.1.330 a `review_workspace_trust` branch comes first, so H2 asks only for that comparison within 2000 chars of the signature. The five request handlers go right after `{`; group 1 is the request. H2 is core (a miss refuses chat-media); H1 is optional (a miss leaves file tabs out, DEGRADED).
 
 ```bash
 grep -o '.\{0,200\}"revealInExplorer".\{0,120\}' "$H"

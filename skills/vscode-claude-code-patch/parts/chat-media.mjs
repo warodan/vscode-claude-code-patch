@@ -9,6 +9,9 @@
 // ctx.options.platform ("win32" without one; "linux" on a VS Code Remote-SSH
 // server) picks the variant of both: the Windows texts are those of every
 // earlier build, the Linux ones also take absolute POSIX paths.
+// Optional features (FEATURES: md links, md images, quote copy, file tabs) whose
+// derivation fails are left out and named in the plan's `degraded`; only a failure
+// of the core makes the whole part UNSAFE.
 // plan() reads nothing but its own asset and never writes.
 
 import fs from "node:fs";
@@ -48,11 +51,35 @@ export const ANCHORS = Object.freeze({
  * both or neither, and CC-OPEN then acts only when the flag is set. From 2.1.326
  * the reveal call is wrapped in a fire-and-forget helper (`X(V.commands.executeCommand(...))`);
  * H1 takes it bare or wrapped once, and the groups stay the same.
+ * H2 uses only the request parameter and the end of the signature: it is the
+ * processRequest whose body compares the request type with "get_current_selection"
+ * within 2000 chars. Up to 2.1.327 that was its first statement; 2.1.330 put a
+ * review_workspace_trust branch before it. The other processRequest of the bundle
+ * is a switch with no such comparison in reach.
  */
 export const HOST_RES = Object.freeze({
   H1: /let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{(?:\2\.commands\.executeCommand\("revealInExplorer",\1\)|[\w$]+\(\2\.commands\.executeCommand\("revealInExplorer",\1\)\));return\}\}catch\{((?:\4=!1)?)\}/,
-  H2: /async processRequest\(([\w$]+),([\w$]+)\)\{if\(\1\.request\.type==="get_current_selection"\)/,
+  H2: /async processRequest\(([\w$]+),([\w$]+)\)\{(?=[^]{0,2000}?\1\.request\.type==="get_current_selection")/,
 });
+
+/**
+ * The optional features of chat-media and the inserts each one needs. A feature
+ * whose derivation fails is left out of the build (`degraded` in the plan) and the
+ * rest of the part is still built; a failure anywhere else (the helper block, the
+ * context, the code block cards, the host request handlers) is a LayoutError and
+ * the whole part is UNSAFE. CC-URL serves both links and images: when it fails,
+ * both are left out (a drive-path address never reaches W4 or W5 through the
+ * stock filter).
+ */
+export const FEATURES = Object.freeze({
+  links: Object.freeze({ name: "md links", target: "webview", markers: Object.freeze(["CC-URL", "CC-LINK"]) }),
+  images: Object.freeze({ name: "md images", target: "webview", markers: Object.freeze(["CC-URL", "CC-MDIMG"]) }),
+  quote: Object.freeze({ name: "quote copy", target: "webview", markers: Object.freeze(["CC-QUOTE"]) }),
+  tabs: Object.freeze({ name: "file tabs", target: "host", markers: Object.freeze(["CC-OPEN"]) }),
+});
+
+/** Names of the CC-HELP block only an optional feature uses; a missing one becomes `void 0`. */
+export const OPTIONAL_NAMES = Object.freeze(["urlFilter", "copyButton"]);
 
 /** Placeholders of the CC-HELP block by the name they stand for. */
 export const PLACEHOLDERS = Object.freeze({
@@ -115,7 +142,9 @@ export function platformOf(ctx) {
  * The CC-HELP block with `names` and `language` substituted, without the marker,
  * in the variant of `platform`. Full-line // comments and blank lines of the
  * asset are dropped; every other line is kept on its own line, so nothing can
- * comment out the bundle code that follows.
+ * comment out the bundle code that follows. A name of OPTIONAL_NAMES may be null
+ * (its feature is left out of the build): it becomes `void 0`, which only that
+ * feature's helper would read.
  */
 export function helpersText(names, language = "en", platform = "win32") {
   const file = new URL("../assets/webview-helpers.js", import.meta.url);
@@ -124,10 +153,11 @@ export function helpersText(names, language = "en", platform = "win32") {
     .map((line) => line.trim())
     .join("\n");
   for (const [key, placeholder] of Object.entries(PLACEHOLDERS)) {
-    if (typeof names[key] !== "string" || !/^[\w$]+$/.test(names[key])) {
+    const missing = names[key] === null && OPTIONAL_NAMES.includes(key);
+    if (!missing && (typeof names[key] !== "string" || !/^[\w$]+$/.test(names[key]))) {
       throw new TypeError(`helpersText: no name for ${placeholder}`);
     }
-    text = text.split(placeholder).join(names[key]);
+    text = text.split(placeholder).join(missing ? "void 0" : names[key]);
   }
   if (!LANGUAGES.includes(language)) throw new TypeError(`helpersText: unknown language ${JSON.stringify(language)}`);
   return text.split(LANG_PLACEHOLDER).join(language) + "\n";
@@ -157,11 +187,38 @@ function only(ctx, src, label, re) {
   return re.exec(src);
 }
 
+/**
+ * Runs the derivations of optional features. `features(key, fn)` runs fn; a
+ * LayoutError it throws leaves the feature `key` (and every key in `also`) out
+ * and is recorded as `{feature, reason}`; any other error propagates (the part's
+ * own bug is UNSAFE, not a degradation). Returns fn's value, or null when left out.
+ */
+function featureRunner(ctx) {
+  const degraded = [];
+  const out = new Set();
+  const run = (keys, fn) => {
+    if (keys.some((k) => out.has(k))) return null;
+    try {
+      return fn();
+    } catch (e) {
+      if (!(e && e.name === "LayoutError")) throw e;
+      for (const k of keys) {
+        if (out.has(k)) continue;
+        out.add(k);
+        degraded.push({ feature: FEATURES[k].name, reason: String(e.message).split("\n")[0] });
+      }
+      return null;
+    }
+  };
+  return { run, out, degraded };
+}
+
 function planWebview(src, ctx) {
   const E = ctx.LayoutError, esc = ctx.escapeRe;
   if (ctx.count("__cc") !== 0) throw new E("pristine webview already contains __cc names");
   const at = {};
-  for (const [key, anchor] of Object.entries(ANCHORS)) at[key] = ctx.once(anchor);
+  // Core anchors; ".urlTransform||" belongs to md links and md images (W3 below).
+  for (const key of ["code", "imageBlocked", "copyLink", "fileOpener"]) at[key] = ctx.once(ANCHORS[key]);
 
   // Channel guard: requests travel the way the stock fileOpener sends open_file.
   const opener = src.slice(at.fileOpener, at.fileOpener + ANCHORS.fileOpener.length + 200);
@@ -170,11 +227,44 @@ function planWebview(src, ctx) {
   }
   only(ctx, src, "channel guard sendRequest", new RegExp(`sendRequest\\((${ID}),(${ID}),(${ID}),(${ID})=`));
 
+  // ---- core: W2 context, W1 helper block, W6 code block cards, the hook names.
   // W2: the markdown component H$ and its context parameter.
   const h = derive(ctx, "W2 markdown component signature", () => ctx.lastBefore(new RegExp(
     `function (${ID})\\(${props("content", "context")}\\)\\{`), at.imageBlocked, 3000));
   const hBody = h.index + h[0].length, cx = h[3];
-  // W3: the react-markdown call inside H$, and the stock URL filter it falls back to.
+  // W1 / W6: the code block component, cross-checked by H$'s pre: mapping; uses
+  // only the component name, its children local and jsx. Whatever else the pre:
+  // element passes does not matter, as long as it hands its children on.
+  const code = derive(ctx, "W1 code block component", () => ctx.lastBefore(new RegExp(
+    `function (${ID})\\(${props("children")}\\)\\{`), at.code, 400));
+  const pre = derive(ctx, "W1 pre: cross-check", () => ctx.firstAfter(new RegExp(
+    `pre:\\(${props("children")}\\)=>(${ID})\\(${esc(code[1])},\\{(?:[^{}]*,)?children:(${ID})[,}]`), hBody, 2500));
+  if (pre[3] !== pre[1]) throw new E(`W1 pre: cross-check: ${code[1]} gets children:${pre[3]}, not the pre: element's ${pre[1]}`);
+  const arrayClose = derive(ctx, "W6 code block children", () =>
+    ctx.matchBracket(at.code + ANCHORS.code.length - 1));
+  const css = derive(ctx, "jsxs css module", () => ctx.lastBefore(new RegExp(
+    `(?<![.\\w$])(${ID})\\.codeBlockWrapper,children:\\[`), at.code, 64));
+  const jsxs = derive(ctx, "jsxs", () => ctx.lastBefore(new RegExp(
+    `(?<![.\\w$])(${ID})\\("div",\\{(?:[^{}]*,)?className:${esc(css[1])}\\.codeBlockWrapper`), at.code, 200));
+  // useRef: the code block's own ref (`let t=V(null);... ref:t`), between its body and the anchor.
+  const ownRef = derive(ctx, "hooks useRef", () => ctx.firstAfter(new RegExp(
+    `let (${ID})=(${ID})\\(null\\)[;,]`), code.index + code[0].length, 200));
+  if (!src.slice(ownRef.index, arrayClose).includes(`ref:${ownRef[1]}`)) {
+    throw new E(`hooks useRef: the code block does not pass ref:${ownRef[1]}`);
+  }
+  // useEffect: the effect right after a ref of the link menu above "Copy Link"; its
+  // useRef must be the code block's.
+  const refEffect = derive(ctx, "hooks useRef/useEffect", () => ctx.lastBefore(new RegExp(
+    `let (${ID})=(${ID})\\(null\\);(${ID})\\(\\(\\)=>\\{`), at.copyLink, 900));
+  if (refEffect[2] !== ownRef[2]) {
+    throw new E(`hooks useRef/useEffect: ${refEffect[2]}(null) above "Copy Link" is not the code block's useRef ${ownRef[2]}`);
+  }
+  const stateCallback = derive(ctx, "hooks useState/useCallback", () => ctx.firstAfter(new RegExp(
+    `\\[(${ID}),(${ID})\\]=(${ID})\\(null\\),(${ID})=(${ID})\\(\\(`), hBody, 800));
+
+  const f = featureRunner(ctx);
+
+  // ---- md links + md images: W3, the react-markdown call and the URL filter.
   // Up to 2.1.295 the call spells `{remarkPlugins:` itself (group 3); from 2.1.296
   // it spreads the options of a platform function first, `{...ul0(Y,X),`
   // (group 4), and our key goes after the spread so that it wins. From 2.1.301
@@ -183,157 +273,177 @@ function planWebview(src, ctx) {
   // platform function: our key then goes right after it, so that it wins. From
   // 2.1.304 the components map is a memo built above the call, which passes it as
   // `components:B,` and stands about 1800 chars after H$'s body.
-  const md = derive(ctx, "W3 react-markdown call", () => ctx.firstAfter(new RegExp(
-    `(?<![.\\w$])(${ID})\\((${ID}),\\{(?:(remarkPlugins:)|\\.\\.\\.(${ID})\\(${ID},${ID}\\),)`), hBody, 2400));
-  // W7 looks for the components map of this call; W3 needs it as the end of the call's own keys.
-  const comps = derive(ctx, "W7 markdown components", () => ctx.firstAfter(
-    new RegExp(`components:(?:\\{|(${ID}),)`), md.index, 200));
-  // W7 inserts at the start of the map: inline (`components:{`), or the memo's
-  // object (`B=k0(()=>({`), which must hold the W5 img component.
-  let quoteAt = comps.index + comps[0].length;
-  if (comps[1] !== undefined) {
-    const memo = derive(ctx, "W7 components memo", () => ctx.lastBefore(new RegExp(
-      `(?<![.\\w$])${esc(comps[1])}=${ID}\\(\\(\\)=>\\(\\{`), md.index, 1200));
-    quoteAt = memo.index + memo[0].length;
-    const close = derive(ctx, "W7 components memo", () => ctx.matchBracket(quoteAt - 1));
-    if (!/img:\(/.test(src.slice(quoteAt, close))) throw new E(`W7 components memo: ${comps[1]} holds no img: component`);
-  }
-  let platform = md[4], urlAt = md.index + md[0].length - (md[3] ? md[3].length : 0);
-  if (md[3] !== undefined) {
-    const own = new RegExp(`(?:^|,)urlTransform:(${ID}),$`).exec(src.slice(md.index + md[0].length, comps.index));
-    if (own) {
-      const opt = derive(ctx, "W3 platform destructure", () => ctx.lastBefore(new RegExp(
-        `let\\{remarkPlugins:${ID},urlTransform:${esc(own[1])}\\}=(${ID})\\(${ID},${ID}\\)`), md.index, 1200));
-      platform = opt[1];
-      urlAt = comps.index;
+  // The call and its components map are shared with W7 (quote copy).
+  let callMemo;
+  const call = () => {
+    if (callMemo) return callMemo;
+    const md = derive(ctx, "W3 react-markdown call", () => ctx.firstAfter(new RegExp(
+      `(?<![.\\w$])(${ID})\\((${ID}),\\{(?:(remarkPlugins:)|\\.\\.\\.(${ID})\\([^()]*\\),)`), hBody, 2400));
+    const comps = derive(ctx, "W7 markdown components", () => ctx.firstAfter(
+      new RegExp(`components:(?:\\{|(${ID}),)`), md.index, 200));
+    return (callMemo = { md, comps });
+  };
+  const w3 = f.run(["links", "images"], () => {
+    derive(ctx, "W3 anchor", () => ctx.once(ANCHORS.urlTransform));
+    const { md, comps } = call();
+    let platform = md[4], urlAt = md.index + md[0].length - (md[3] ? md[3].length : 0);
+    if (md[3] !== undefined) {
+      const own = new RegExp(`(?:^|,)urlTransform:(${ID}),$`).exec(src.slice(md.index + md[0].length, comps.index));
+      if (own) {
+        const opt = derive(ctx, "W3 platform destructure", () => ctx.lastBefore(new RegExp(
+          `let\\{(?:[^{}]*,)?urlTransform:${esc(own[1])}[,}][^=]*?=(${ID})\\([^()]*\\)`), md.index, 1200));
+        platform = opt[1];
+        urlAt = comps.index;
+      }
     }
-  }
-  // A key of the call's own after ours would win and quietly drop our filter.
-  if (src.slice(urlAt, comps.index).includes("urlTransform:")) {
-    throw new E("W3 own urlTransform: the call spells urlTransform: after our insert point, not as its last key before components:");
-  }
-  // Its `.urlTransform||` is the anchor itself: that string occurs exactly once.
-  const filter = only(ctx, src, "W3 filter", new RegExp(
-    `function ${esc(md[2])}\\((${ID})\\)\\{[\\s\\S]{0,600}?\\1\\.urlTransform\\|\\|(${ID})`));
-  // From 2.1.296 the platform function gives live Windows links a filter of its
-  // own: it keeps drive-path hrefs and otherwise falls back to the stock one.
-  // Ours replaces it, so ours falls back to it.
-  let urlFilter = filter[2];
-  if (platform !== undefined) {
-    const opts = only(ctx, src, "W3 platform options", new RegExp(
-      `function ${esc(platform)}\\(${ID},${ID}\\)\\{return [^{}]*\\?\\{remarkPlugins:${ID},urlTransform:(${ID})\\}:\\{remarkPlugins:${ID},urlTransform:void 0\\}\\}`));
-    only(ctx, src, "W3 platform filter", new RegExp(
-      `function ${esc(opts[1])}\\((${ID}),${ID}\\)\\{[^{}]*return ${esc(filter[2])}\\(\\1\\)\\}`));
-    urlFilter = opts[1];
-  }
-  // W4: the link click handler and its parameters. Up to 2.1.281 the opener is
-  // read off the context (`J?.fileOpener`); from 2.1.282 each text chunk is drawn
-  // by a memo component that receives it as a prop (`{source:U,fileOpener:Z,...}`).
+    // A key of the call's own after ours would win and quietly drop our filter.
+    if (src.slice(urlAt, comps.index).includes("urlTransform:")) {
+      throw new E("W3 own urlTransform: the call spells urlTransform: after our insert point, not as its last key before components:");
+    }
+    // Its `.urlTransform||` is the anchor itself: that string occurs exactly once.
+    const filter = only(ctx, src, "W3 filter", new RegExp(
+      `function ${esc(md[2])}\\((${ID})[^)]*\\)\\{[\\s\\S]{0,600}?\\1\\.urlTransform\\|\\|(${ID})`));
+    // From 2.1.296 the platform function gives live Windows links a filter of its
+    // own: it keeps drive-path hrefs and otherwise falls back to the stock one.
+    // Ours replaces it, so ours falls back to it.
+    let urlFilter = filter[2];
+    if (platform !== undefined) {
+      const opts = only(ctx, src, "W3 platform options", new RegExp(
+        `function ${esc(platform)}\\([^)]*\\)\\{return [^{}]*\\?\\{(?:[^{}]*,)?urlTransform:(${ID})(?:,[^{}]*)?\\}:\\{(?:[^{}]*,)?urlTransform:void 0[,}]`));
+      only(ctx, src, "W3 platform filter", new RegExp(
+        `function ${esc(opts[1])}\\((${ID})[^)]*\\)\\{[^{}]*return ${esc(filter[2])}\\(\\1[,)]`));
+      urlFilter = opts[1];
+    }
+    return { md, urlAt, urlFilter };
+  });
+
+  // ---- md links: W4, the link click handler and its parameters. Up to 2.1.281 the
+  // opener is read off the context (`J?.fileOpener`); from 2.1.282 each text chunk
+  // is drawn by a memo component that receives it as a prop (`{source:U,fileOpener:Z,...}`).
   // From 2.1.296 the handler also takes the platform as a fourth argument.
   // From 2.1.319 a link is a component of its own standing right before H$
   // (`function X({href:e,...,fileOpener:i,...})`), which the chunk component draws
   // with its fileOpener prop: the click is then inside X, before H$'s body.
-  let linkComp = null;
-  const linkFrom = Math.max(0, h.index - 900);
-  for (const m of src.slice(linkFrom, h.index).matchAll(new RegExp(`function (${ID})\\(${props("href", "fileOpener")}\\)\\{`, "g"))) {
-    linkComp = { name: m[1], href: m[2], opener: m[3], end: linkFrom + m.index + m[0].length };
-  }
-  const clickRe = new RegExp(
-    `onClick:\\((${ID})\\)=>(${ID})\\(\\1,(${ID}),(?:${esc(cx)}\\?\\.fileOpener|(${ID}))(?:,${ID})?\\)`);
-  const click = derive(ctx, "W4 link onClick", () => (linkComp
-    ? ctx.firstAfter(clickRe, linkComp.end, h.index - linkComp.end)
-    : ctx.firstAfter(clickRe, hBody, 1800)));
-  if (linkComp) {
-    if (click[3] !== linkComp.href || click[4] !== linkComp.opener) {
-      throw new E(`W4 link onClick: ${click[0]} does not pass ${linkComp.name}'s href and fileOpener props`);
+  // Uses: the handler name and its first three parameters (event, href, opener).
+  const chunkProp = (name) => new RegExp(`\\{(?=(?:[^{}]*,)?source:${ID}[,}])(?:[^{}]*,)?fileOpener:${esc(name)}[,}]`);
+  const w4 = f.run(["links"], () => {
+    let linkComp = null;
+    const linkFrom = Math.max(0, h.index - 900);
+    for (const m of src.slice(linkFrom, h.index).matchAll(new RegExp(`function (${ID})\\(${props("href", "fileOpener")}\\)\\{`, "g"))) {
+      linkComp = { name: m[1], href: m[2], opener: m[3], end: linkFrom + m.index + m[0].length };
     }
-    const site = derive(ctx, "W4 link component call", () => ctx.firstAfter(new RegExp(
-      `\\(${esc(linkComp.name)},\\{href:${ID},(?:[^{}]*,)?fileOpener:(${ID}),`), hBody, 2500));
-    if (!new RegExp(`\\{source:${ID},fileOpener:${esc(site[1])},`).test(src.slice(hBody, site.index))) {
-      throw new E(`W4 link component call: ${site[1]} is not the chunk component's fileOpener prop`);
+    const clickRe = new RegExp(
+      `onClick:\\((${ID})\\)=>(${ID})\\(\\1,(${ID}),(?:${esc(cx)}\\?\\.fileOpener|(${ID}))(?:,[^()]*)?\\)`);
+    const click = derive(ctx, "W4 link onClick", () => (linkComp
+      ? ctx.firstAfter(clickRe, linkComp.end, h.index - linkComp.end)
+      : ctx.firstAfter(clickRe, hBody, 1800)));
+    if (linkComp) {
+      if (click[3] !== linkComp.href || click[4] !== linkComp.opener) {
+        throw new E(`W4 link onClick: ${click[0]} does not pass ${linkComp.name}'s href and fileOpener props`);
+      }
+      const site = derive(ctx, "W4 link component call", () => ctx.firstAfter(new RegExp(
+        `\\(${esc(linkComp.name)},\\{(?=(?:[^{}]*,)?href:)(?:[^{}]*,)?fileOpener:(${ID})[,}]`), hBody, 2500));
+      if (!chunkProp(site[1]).test(src.slice(hBody, site.index))) {
+        throw new E(`W4 link component call: ${site[1]} is not the chunk component's fileOpener prop`);
+      }
+    } else if (click[4] !== undefined) {
+      if (!chunkProp(click[4]).test(src.slice(hBody, click.index))) {
+        throw new E(`W4 link onClick: ${click[4]} is not the chunk component's fileOpener prop`);
+      }
     }
-  } else if (click[4] !== undefined) {
-    const prop = src.slice(hBody, click.index);
-    if (!new RegExp(`\\{source:${ID},fileOpener:${esc(click[4])},`).test(prop)) {
-      throw new E(`W4 link onClick: ${click[4]} is not the chunk component's fileOpener prop`);
-    }
-  }
-  const link = only(ctx, src, "W4 link handler signature", new RegExp(
-    `function ${esc(click[2])}\\((${ID}),(${ID}),(${ID})(?:,${ID})?\\)\\{`));
-  // W5: the markdown img component.
-  const img = derive(ctx, "W5 markdown img", () => ctx.firstAfter(new RegExp(
-    `img:\\(${props("src", "alt")}\\)=>\\{`), hBody, 2500));
-  // W1 / W6: the code block component, cross-checked by H$'s pre: mapping.
-  const code = derive(ctx, "W1 code block component", () => ctx.lastBefore(new RegExp(
-    `function (${ID})\\(${props("children")}\\)\\{`), at.code, 400));
-  const pre = derive(ctx, "W1 pre: cross-check", () => ctx.firstAfter(new RegExp(
-    `pre:\\(${props("children")}\\)=>(${ID})\\(${esc(code[1])},\\{children:\\1\\}\\)`), hBody, 2500));
-  const arrayClose = derive(ctx, "W6 code block children", () =>
-    ctx.matchBracket(at.code + ANCHORS.code.length - 1));
-  // W7: a blockquote gets the code block's copy button. One more key in the
-  // components map of the react-markdown call (`quoteAt`, found under W3); the copy
-  // button is the component the code block draws first in its wrapper, right after the W1 anchor.
+    const link = only(ctx, src, "W4 link handler signature", new RegExp(
+      `function ${esc(click[2])}\\((${ID}),(${ID}),(${ID})(?:,[^)]*)?\\)\\{`));
+    return { click, link };
+  });
 
-  // Names for the CC-HELP block.
-  const css = derive(ctx, "jsxs css module", () => ctx.lastBefore(new RegExp(
-    `(?<![.\\w$])(${ID})\\.codeBlockWrapper,children:\\[`), at.code, 64));
-  const jsxs = derive(ctx, "jsxs", () => ctx.lastBefore(new RegExp(
-    `(?<![.\\w$])(${ID})\\("div",\\{className:${esc(css[1])}\\.codeBlockWrapper`), at.code, 200));
-  const refEffect = derive(ctx, "hooks useRef/useEffect", () => ctx.lastBefore(new RegExp(
-    `\\{let (${ID})=(${ID})\\(null\\);(${ID})\\(\\(\\)=>\\{function`), at.copyLink, 900));
-  const stateCallback = derive(ctx, "hooks useState/useCallback", () => ctx.firstAfter(new RegExp(
-    `\\[(${ID}),(${ID})\\]=(${ID})\\(null\\),(${ID})=(${ID})\\(\\(`), hBody, 300));
-  const copy = derive(ctx, "W7 copy button", () => ctx.firstAfter(new RegExp(
-    `${esc(pre[2])}\\((${ID}),\\{getText:\\(\\)=>(${ID})\\.current\\?\\.textContent\\?\\?"",className:${esc(css[1])}\\.copyButton\\}\\)`),
-    at.code + ANCHORS.code.length, 0));
+  // ---- md images: W5, the markdown img component; uses its src and alt locals.
+  const w5 = f.run(["images"], () => derive(ctx, "W5 markdown img", () => ctx.firstAfter(new RegExp(
+    `img:\\(${props("src", "alt")}\\)=>\\{`), hBody, 2500)));
+
+  // ---- quote copy: W7, one more key in the components map of the react-markdown
+  // call, drawn with the code block's copy button. The map is inline
+  // (`components:{`) or the memo's object (`B=k0(()=>({`), which must hold the W5
+  // img component. The copy button is the first `<jsx>(X,{getText:` right after the
+  // W1 anchor, and its props must hold `className:<css>.copyButton`; only X is used,
+  // so the getText body may be anything (2.1.330 made it a block).
+  const w7 = f.run(["quote"], () => {
+    const { md, comps } = call();
+    let quoteAt = comps.index + comps[0].length;
+    if (comps[1] !== undefined) {
+      const memo = derive(ctx, "W7 components memo", () => ctx.lastBefore(new RegExp(
+        `(?<![.\\w$])${esc(comps[1])}=${ID}\\(\\(\\)=>\\(\\{`), md.index, 1200));
+      quoteAt = memo.index + memo[0].length;
+      const close = derive(ctx, "W7 components memo", () => ctx.matchBracket(quoteAt - 1));
+      if (!/img:\(/.test(src.slice(quoteAt, close))) throw new E(`W7 components memo: ${comps[1]} holds no img: component`);
+    }
+    const copyFrom = at.code + ANCHORS.code.length;
+    const copy = derive(ctx, "W7 copy button", () => ctx.firstAfter(new RegExp(
+      `(?<![.\\w$])${esc(pre[2])}\\((${ID}),\\{getText:`), copyFrom, 0));
+    const props_ = copy.index + copy[0].length - "{getText:".length;
+    const end = derive(ctx, "W7 copy button", () => ctx.matchBracket(props_));
+    if (end > arrayClose) throw new E("W7 copy button: its props run past the code block's children");
+    if (!new RegExp(`[,{]className:${esc(css[1])}\\.copyButton[,}]`).test(src.slice(props_, end + 1))) {
+      throw new E(`W7 copy button: ${copy[1]} gets no className:${css[1]}.copyButton`);
+    }
+    return { quoteAt, copyButton: copy[1] };
+  });
 
   const names = {
-    jsx: pre[2], jsxs: jsxs[1], useRef: refEffect[2], useEffect: refEffect[3],
-    useState: stateCallback[3], useCallback: stateCallback[5], urlFilter,
-    copyButton: copy[1], css: css[1],
+    jsx: pre[2], jsxs: jsxs[1], useRef: ownRef[2], useEffect: refEffect[3],
+    useState: stateCallback[3], useCallback: stateCallback[5], urlFilter: w3 ? w3.urlFilter : null,
+    copyButton: w7 ? w7.copyButton : null, css: css[1],
   };
   const help = helpersText(names, languageOf(ctx), platformOf(ctx));
   if (/__CC_[A-Z]+__/.test(help)) throw new E("CC-HELP: a placeholder is left after substitution");
-  const [ev, href, fileOpener] = [link[1], link[2], link[3]];
-  return {
-    edits: [
-      { at: code.index, text: "/*CC-HELP*/" + help },
-      { at: hBody, text: `/*CC-CTX*/if(${cx})globalThis.__ccCtx=${cx};` },
-      { at: urlAt, text: "/*CC-URL*/urlTransform:__ccUrl," },
-      { at: link.index + link[0].length, text: `/*CC-LINK*/if(__ccLink(${ev},${href},${fileOpener}))return;` },
-      { at: img.index + img[0].length, text: `/*CC-MDIMG*/{let __ccR=__ccImg(${img[1]},${img[2]});if(__ccR)return __ccR}` },
-      { at: arrayClose, text: `,/*CC-CODE*/__ccCodeBar(${code[2]})` },
-      { at: quoteAt, text: "/*CC-QUOTE*/blockquote:__ccQuote," },
-    ],
-    requires: [],
-    symbols: { ...names, markdownComponent: h[1], context: cx, markdown: md[2], link: click[2], codeBlock: code[1] },
-    notes: [],
-  };
+  const edits = [
+    { at: code.index, text: "/*CC-HELP*/" + help },
+    { at: hBody, text: `/*CC-CTX*/if(${cx})globalThis.__ccCtx=${cx};` },
+  ];
+  if (!f.out.has("links") || !f.out.has("images")) edits.push({ at: w3.urlAt, text: "/*CC-URL*/urlTransform:__ccUrl," });
+  if (!f.out.has("links")) {
+    const [ev, href, fileOpener] = [w4.link[1], w4.link[2], w4.link[3]];
+    edits.push({ at: w4.link.index + w4.link[0].length, text: `/*CC-LINK*/if(__ccLink(${ev},${href},${fileOpener}))return;` });
+  }
+  if (!f.out.has("images")) {
+    edits.push({ at: w5.index + w5[0].length, text: `/*CC-MDIMG*/{let __ccR=__ccImg(${w5[1]},${w5[2]});if(__ccR)return __ccR}` });
+  }
+  edits.push({ at: arrayClose, text: `,/*CC-CODE*/__ccCodeBar(${code[2]})` });
+  if (!f.out.has("quote")) edits.push({ at: w7.quoteAt, text: "/*CC-QUOTE*/blockquote:__ccQuote," });
+  const symbols = { ...names, markdownComponent: h[1], context: cx, codeBlock: code[1] };
+  if (w3) symbols.markdown = w3.md[2];
+  if (w4) symbols.link = w4.click[2];
+  return { edits, requires: [], symbols, notes: [], degraded: f.degraded };
 }
 
 function planHost(src, ctx) {
   const E = ctx.LayoutError;
   if (ctx.count("__cc") !== 0) throw new E("pristine extension.js already contains __cc names");
-  const h1 = only(ctx, src, "H1 openFile folder branch", HOST_RES.H1);
-  // A flag the catch does not clear is a shape no build has had. (A reset without
-  // a declared flag does not match H1 at all: \4 then matches only the empty name.)
-  if ((h1[4] === undefined) !== (h1[6] === "")) {
-    throw new E(`H1 openFile folder branch: exists flag ${h1[4] ?? "(none)"} and catch{${h1[6]}} do not pair`);
-  }
+  // H2 is core: the five request handlers. H1 (CC-OPEN, file tabs) is optional:
+  // the handlers read none of its names.
+  const h2 = only(ctx, src, "H2 processRequest", HOST_RES.H2);
+  const f = featureRunner(ctx);
+  const h1 = f.run(["tabs"], () => {
+    const m = only(ctx, src, "H1 openFile folder branch", HOST_RES.H1);
+    // A flag the catch does not clear is a shape no build has had. (A reset without
+    // a declared flag does not match H1 at all: \4 then matches only the empty name.)
+    if ((m[4] === undefined) !== (m[6] === "")) {
+      throw new E(`H1 openFile folder branch: exists flag ${m[4] ?? "(none)"} and catch{${m[6]}} do not pair`);
+    }
+    return m;
+  });
   // A paired flag is true exactly when the stat did not throw; CC-OPEN reads it so
   // that a missing file goes on to the stock warning.
-  const exists = h1[4];
-  const h2 = only(ctx, src, "H2 processRequest", HOST_RES.H2);
-  const snippets = hostSnippets({ req: h2[1], uri: h1[1], path: h1[3], exists, platform: platformOf(ctx) });
+  const exists = h1 ? h1[4] : undefined;
+  const snippets = hostSnippets({ req: h2[1], uri: h1 ? h1[1] : "__ccNoUri", path: h1 ? h1[3] : "__ccNoPath", exists, platform: platformOf(ctx) });
   const h2At = h2.index + `async processRequest(${h2[1]},${h2[2]}){`.length;
+  const edits = H2_ORDER.map((key) => ({ at: h2At, text: snippets[key] }));
+  if (h1) edits.push({ at: h1.index + h1[0].length, text: snippets.open });
   return {
-    edits: [
-      ...H2_ORDER.map((key) => ({ at: h2At, text: snippets[key] })),
-      { at: h1.index + h1[0].length, text: snippets.open },
-    ],
+    edits,
     requires: [],
-    symbols: { request: h2[1], uri: h1[1], path: h1[3], ...(exists === undefined ? {} : { exists }) },
+    symbols: { request: h2[1], ...(h1 ? { uri: h1[1], path: h1[3] } : {}), ...(exists === undefined ? {} : { exists }) },
     notes: [],
+    degraded: f.degraded,
   };
 }
 

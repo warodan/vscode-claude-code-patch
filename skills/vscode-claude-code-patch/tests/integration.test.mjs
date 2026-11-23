@@ -1,4 +1,4 @@
-// The real parts through the real engine (T-J1..T-J10) - only through its exported run()
+// The real parts through the real engine (T-J1..T-J11) - only through its exported run()
 // and only in the sandbox of tests/lib/sandbox.mjs (no `set`: the engine uses the real
 // parts/ next to it). Every sandbox gets the two test buttons below, so chat-icons has
 // something to insert. Tests that edit a fixture bundle run without a ledger entry.
@@ -128,15 +128,15 @@ test("T-J1 all five parts on the fixture: marker counts equal the table, both ta
     assertFullBuild(await fullBuild(), fx, PRISTINE);
   });
 
-test("T-J2 a host anchor broken (whole H1 / H2 match): chat-media applied to no target, the four others applied",
+test("T-J2 a host anchor broken: H2 (core) -> chat-media applied to no target, the four others applied; " +
+  "H1 (file tabs) -> chat-media built without CC-OPEN, --ensure says Partly applied",
   { skip: NO_FX, timeout: LONG }, async () => {
     const noMedia = await noMediaBuild();
     assert.equal(noMedia.code, 0, noMedia.log);
-    const cases = [
-      ["H1", '"revealInExplorer"', '"revealInExplorex"', ["--ensure"]],
+    for (const [anchor, from, to, args] of [
       ["H2", '"get_current_selection"', '"get_current_selectiox"', []],
-    ];
-    for (const [anchor, from, to, args] of cases) {
+      ["H2", '"get_current_selection"', '"get_current_selectiox"', ["--ensure"]],
+    ]) {
       const host = swapOnce(PRISTINE.host, from, to);
       await withSandbox({ fx, host }, async (sb) => {
         const r = await sb.run(args);
@@ -156,6 +156,22 @@ test("T-J2 a host anchor broken (whole H1 / H2 match): chat-media applied to no 
         assert.deepEqual(sb.tmpFiles(), []);
       });
     }
+    const full = await fullBuild();
+    assert.equal(full.code, 0, full.log);
+    const host = swapOnce(PRISTINE.host, '"revealInExplorer"', '"revealInExplorex"');
+    await withSandbox({ fx, host }, async (sb) => {
+      const said = sysMsg(await sb.run(["--ensure"]));
+      assert.match(said, /Partly applied \(DEGRADED\): chat-media \(file tabs\); ask Claude to fix the Claude Code chat patch\. Details: .*DEGRADED: chat-media\/host: file tabs: H1 openFile folder branch: /);
+      assert.doesNotMatch(said, /UNSAFE/);
+      assert.equal(sb.read("webview"), full.webview, "H1: webview = the T-J1 build byte for byte");
+      const built = sb.read("host");
+      const want = wanted("host", ALL, markerCounts(built));
+      delete want["CC-OPEN"];
+      assert.deepEqual(markerCounts(built), want, "H1: the five handlers, no CC-OPEN");
+      assert.doesNotThrow(() => parse("host", built));
+      assert.equal(sb.orig("host"), host);
+      assert.deepEqual(sb.tmpFiles(), []);
+    });
   });
 
 test("T-J3 panel order: the ring button, CC-ICON:handoff, CC-ICON:finish - side by side at the one slot after /",
@@ -266,6 +282,42 @@ test("T-J6 engine statuses when one part's anchor breaks: UNSAFE only at that pa
         assert.doesNotThrow(() => parse("webview", sb.read("webview")));
       });
     }
+  });
+
+test("T-J11 the W7 copy button moved: chat-media built without quote copy (DEGRADED), the cards and the other parts built; " +
+  "--ensure, --verify, the build and --status say so, exit 1",
+  { skip: NO_FX, timeout: LONG }, async () => {
+    const at = PRISTINE.webview.indexOf(".codeBlockWrapper,children:[");
+    const seg = PRISTINE.webview.slice(at, at + 600);
+    assert.equal(seg.split(".copyButton}").length - 1, 1, "fixture: the copy button's class right after the code block anchor");
+    const webview = PRISTINE.webview.slice(0, at) + seg.replace(".copyButton}", ".copyBtn}") + PRISTINE.webview.slice(at + 600);
+    const others = PARTS.filter((id) => id !== "chat-media");
+    await withSandbox({ fx, webview }, async (sb) => {
+      const said = sysMsg(await sb.run(["--ensure"]));
+      assert.match(said, /rebuilt for .*Partly applied \(DEGRADED\): chat-media \(quote copy\); ask Claude to fix the Claude Code chat patch\. Details: .*DEGRADED: chat-media\/webview: quote copy: W7 copy button: /);
+      assert.doesNotMatch(said, /UNSAFE/);
+      const w = sb.read("webview");
+      const want = wanted("webview", ALL, markerCounts(w));
+      delete want["CC-QUOTE"];
+      assert.deepEqual(markerCounts(w), want, "every marker of the five parts but CC-QUOTE (CC-CODE, CC-MARK, CC-FILES included)");
+      assert.doesNotThrow(() => parse("webview", w));
+      assertCounts(sb.read("host"), "host", ALL);
+      const v = await sb.run(["--verify"]);
+      assert.equal(v.code, 1, v.out);
+      assert.match(v.out, /^  DEGRADED: chat-media\/webview: quote copy: W7 copy button: .+$/m);
+      assert.match(v.out, /^  chat-media: SAFE TO PATCH \(degraded: quote copy\)$/m);
+      for (const id of others) assert.match(v.out, new RegExp(`^  ${id}: SAFE TO PATCH$`, "m"), id);
+      assert.doesNotMatch(v.out, /UNSAFE|Fatal/);
+      const b = await sb.run();
+      assert.equal(b.code, 1, b.out);
+      assert.match(b.out, /^  \[\+\] chat-media applied \(degraded: quote copy\)$/m);
+      for (const id of others) assert.match(b.out, new RegExp(`^  \\[\\+\\] ${id} applied$`, "m"), id);
+      assert.equal(sb.read("webview"), w, "the build writes what --ensure wrote");
+      const s = await sb.run(["--status"]);
+      assert.match(s.out, /^    note: chat-media is built without quote copy \(DEGRADED; missing CC-QUOTE\)$/m);
+      assert.doesNotMatch(s.out, /differ from the config|FOREIGN/);
+      assert.deepEqual(sb.tmpFiles(), []);
+    });
   });
 
 // ---- chat-mark and chat-files through the real engine ----

@@ -45,6 +45,7 @@ Rules that hold for every command:
 
 - Every write rebuilds the patched files from the pristine copy; nothing is ever patched on top of a patched file.
 - UNSAFE means nothing was written for that part. Never hand-edit either bundle.
+- DEGRADED means the part was written without the features it names; the rest of it works. It is repaired like UNSAFE, never by hand.
 - --revert restores every patched file byte for byte and keeps it that way: the SessionStart hook re-applies nothing until you apply again.
 - extension.js is patched only by the chat-media part; the ring and the composer buttons never touch it.
 - chat-mark and chat-files never touch extension.js; each can be disabled without losing the image cards.
@@ -100,7 +101,7 @@ answer and that offer, not an install.
    [references/migrate-from-v1.md](references/migrate-from-v1.md), and run v1's commands only
    after the user says yes. `hook: installed, points at another copy <path>`: another copy of this
    skill runs the hook; ask which copy stays before going on.
-3. **Check:** `--verify`. It writes nothing; every enabled part must say `SAFE TO PATCH`. Anything
+3. **Check:** `--verify`. It writes nothing; every enabled part must say `SAFE TO PATCH`, with no `(degraded: ...)`. Anything
    else: [Reading the output](#reading-the-output), then [When something breaks](#when-something-breaks).
 4. **Ask before writing.** Tell the user in two or three lines what changes, then wait for a yes:
    the build edits two files of the installed Claude Code extension (`webview/index.js`,
@@ -160,7 +161,7 @@ chat-icons (your own composer buttons, from --buttons), chat-attention (experime
 the agent's marked lines, under the files button).
 
   (no flag)              build every enabled part from the pristine copy and write what changed
-  --verify               per installation, target and part: SAFE TO PATCH or UNSAFE; writes nothing
+  --verify               per installation, target and part: SAFE TO PATCH, DEGRADED or UNSAFE; writes nothing
   --enable <id>          enable a part and build          (parts: context-meter, chat-media, chat-icons, chat-mark, chat-files, chat-attention)
   --disable <id>         disable a part and build without it
   --language <en|ru>     language of the labels, tooltips and texts the patch adds; builds
@@ -190,7 +191,7 @@ Every change becomes visible after Developer: Reload Window.
 
 - One command per run; --dry-run goes only with a build (no flag, `--enable`, `--disable`, `--language`, `--buttons`, `--reapply`). With anything else it is a usage error.
 - An unknown flag (v1's `--button`, `--side`, `--ext-dir` included) is a usage error: exit 1, nothing written.
-- Exit 0: everything enabled is built or already in place. Exit 1: an UNSAFE part, a refusal, a `Fatal`, an unreadable ledger or config, an installation or target that could not be read or written, a held lock, no installation found, v1's hook present, neither Windows nor Linux, or a usage error. `--status` exits 0 whatever it finds.
+- Exit 0: everything enabled is built in full or already in place. Exit 1: an UNSAFE or DEGRADED part, a refusal, a `Fatal`, an unreadable ledger or config, an installation or target that could not be read or written, a held lock, no installation found, v1's hook present, neither Windows nor Linux, or a usage error. `--status` exits 0 whatever it finds.
 - An explicit build clears `paused` (set by `--revert`) and writes the config; every write keeps `language` and `buttons`.
 - --ensure never fails a session start: it prints one JSON line {"systemMessage": ...} when it has something to say, nothing otherwise, and always exits 0. It rebuilds when the extension changed, when the config changed, or when the skill's own files changed (an update or a repair).
 - `--install-hook` records the absolute paths of the running `node` (`node.exe`) and of the `claude_code_patch.mjs` it was run from: run it from the installed skill folder, never from a copy. A `node` under `~/.vscode-server` is recorded with a warning: its path changes with VS Code updates.
@@ -217,8 +218,10 @@ The next action for each kind of line; the full catalogue with `--status` notes 
 
 - `<part>: SAFE TO PATCH` - the trial build of that part passed every check. `chat-icons: nothing to insert (no buttons configured; ...)` under it is not an error: the add-on is on without buttons.
 - `UNSAFE: <part>/<target>: <ErrorName>: <message>` - that part is left out on every target; the others are built. `LayoutError` (an anchor or a derivation did not match the new extension build) or any other error name (`TypeError`: the part's code met a build it does not understand): [When something breaks](#when-something-breaks). `UNSAFE: chat-icons/webview: buttons[<i>].<field>: ...`: the button list in the config is wrong; fix it with `--buttons <file>`.
+- `DEGRADED: <part>/<target>: <feature>: <reason>`, with `<part>: SAFE TO PATCH (degraded: <features>)` (a build: `[+] <part> applied (degraded: ...)`) - an optional feature (md links, md images, quote copy, file tabs) did not match and is left out; the rest of the part is built and works. Next action as for UNSAFE.
 - `REFUSED <target>: <reason>`, followed by `UNSAFE: <part>/<target>: target refused: ...` - the file itself is refused. `foreign CC markers <list>`: another tool wrote `/*CC-...*/` markers (v1's custom buttons `CC-BTN:<id>` among them); with the `.orig` present, `--revert` throws them away and names them, then build. Without an `.orig`, or when the pristine copy carries markers or disagrees with the ledger: stop and tell the user; reinstalling the extension gives a clean copy.
-- `Fatal: <target> does not parse after the build - nothing written to any target` - nothing was written anywhere. To find the part, run `--disable <id> --dry-run` once per enabled part: those runs write nothing, and the one whose `Fatal` goes away names the part. Then [When something breaks](#when-something-breaks) for that part.
+- `UNSAFE: <part>/<target>: build does not parse with it (<error>)` - the assembled file did not parse and leaving out that part alone fixed it: that part is out, the rest is written. Next action as for UNSAFE.
+- `Fatal: <target> does not parse after the build - nothing written to any target` - nothing was written anywhere: no single part's removal made it parse (or only one part is built, and it is the one). [When something breaks](#when-something-breaks).
 - `layout: not found: <reason>` - the composer panel was not recognised: the ring and the buttons are UNSAFE with the same reason; chat-media, chat-mark and chat-files do not depend on it.
 - `ledger <path> is unreadable (...)` - builds and `--verify` stop, nothing written. Run the command once more (a sync client can hold the file for a moment); if it stays, tell the user and do not delete the ledger yourself: it holds the sha1 guard of every version. `--revert` still works.
 - `config <path>: ...` or `config <path> is unreadable` - builds refuse (`fix or delete it (--revert rewrites it with the defaults)`), the hook does nothing. Show the user the line; `--revert` rewrites the config with the base parts and keeps a button list that still parses.
@@ -234,12 +237,13 @@ reaches you or the user as a system message at a session start:
 
 - `rebuilt for <versions>; reload the VS Code window to see it ...` - tell the user to reload.
 - `Not applied (UNSAFE): <parts>; ask Claude to fix the Claude Code chat patch.` - self-repair (next section). The user may be busy with something else: tell them in one line and offer it, then start on a yes or when they ask.
+- `Partly applied (DEGRADED): <part> (<features>); ask Claude to fix the Claude Code chat patch.` - the same: offer the self-repair. After a `Not applied` sentence it ends at the features: one ask covers both.
 - `A problem at session start; ask Claude to check the Claude Code chat patch. Details: ...` - the details are lines from the list above (ledger, lock, config, v1, `[!]`); act on them.
 
 ## When something breaks
 
-**UNSAFE after an extension update:** the new extension build moved code an anchor points at; the
-parts that passed keep working meanwhile. When the user asked you to fix or restore the patch,
+**UNSAFE or DEGRADED after an extension update:** the new extension build moved code an anchor points at; the
+parts and features that passed keep working meanwhile. When the user asked you to fix or restore the patch,
 start at once: say in one line that you are working it out, and report back with a result. When
 they only asked to check ("is the patch still safe on this version?"), run `--verify`, report what
 it printed and offer the repair; after the hook's message, offer it too (see above). Start on a

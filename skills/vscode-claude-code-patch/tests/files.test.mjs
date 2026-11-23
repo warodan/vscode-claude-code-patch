@@ -61,10 +61,11 @@ const fence=p=>"```\n"+p+"\n```";
 for(const src of sources){
   test(`T-F1 ${src.version}: anchor, derived names, exact F1/F2 and combined parse`,{skip:src.skip},(t)=>{
     const p=runPlan(files,"webview",src),{manager:q,managerClass:cls,context:u}=p.symbols,at=src.webview.indexOf(ANCHOR)+ANCHOR.length;
-    const stmt=table[src.version]?`q=new ${table[src.version]}(G,U);`:/^[\w$]+=new [\w$]+\([\w$]+,[\w$]+\);/.exec(src.webview.slice(at))[0];
+    const stmt=table[src.version]?`q=new ${table[src.version]}(G,U);`:/^[\w$]+=new [\w$]+\([\w$]+,[\w$]+\)[;,]/.exec(src.webview.slice(at))[0];
     assert.equal(src.webview.split(ANCHOR).length-1,1);assert.equal(src.webview.slice(at,at+stmt.length),stmt);
     if(table[src.version])assert.deepEqual(p.symbols,{manager:"q",managerClass:table[src.version],context:"U"});else t.diagnostic(`${src.version}: ${stmt}`);
-    assert.ok(stmt.startsWith(`${q}=new ${cls}(`)&&stmt.endsWith(`,${u});`),stmt);
+    // up to 2.1.327 the statement ends in `;`, from 2.1.330 a call follows it after `,`
+    assert.ok(stmt.startsWith(`${q}=new ${cls}(`)&&/[;,]$/.test(stmt)&&stmt.slice(0,-1).endsWith(`,${u})`),stmt);
     assert.deepEqual(p.edits[0],{at:at+stmt.length,text:`/*CC-SESS*/globalThis.__ccSessions=${q};globalThis.__ccFilesCtx=${u};try{__ccFilesBoot()}catch(__ccE){}`});
     assert.equal(p.edits[1].at,src.webview.length);assert.equal(p.edits[1].text,"\n/*CC-FILES*/"+FILES);
     assert.deepEqual(contractProblems("chat-files","webview",src.webview,p),[]);assert.deepEqual(markerCounts(p.edits.map(e=>e.text).join("")),{"CC-SESS":1,"CC-FILES":1});
@@ -80,7 +81,7 @@ for(const src of sources){
     assert.equal(p.edits[0].text,"/*CC-SESS*/globalThis.__ccSessions=Q9;globalThis.__ccFilesCtx=U9;try{__ccFilesBoot()}catch(__ccE){}");
   });
   test(`T-F3 ${src.version}: every guard rejects changed layout`,{skip:src.skip},()=>{
-    const s=src.webview,at=s.indexOf(ANCHOR),after=at+ANCHOR.length,stmt=/^[\w$]+=new [\w$]+\([\w$]+,[\w$]+\);/.exec(s.slice(after))[0];
+    const s=src.webview,at=s.indexOf(ANCHOR),after=at+ANCHOR.length,stmt=/^[\w$]+=new [\w$]+\([\w$]+,[\w$]+\)[;,]/.exec(s.slice(after))[0];
     const {manager:q,managerClass:name,context:u}=runPlan(files,"webview",src).symbols;
     const cls=s.indexOf(`class ${name}{`),body=cls+`class ${name}{`.length;
     const rowClass=/class [\w$]+\{type;content;parentToolUseId;sdkParentToolUseId;/.exec(s)[0];

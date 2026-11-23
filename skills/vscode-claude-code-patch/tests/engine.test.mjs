@@ -1,4 +1,4 @@
-// Engine tests T-E2..T-E15, T-E17..T-E19, T-E21..T-E25 (config, flags and messages of the
+// Engine tests T-E2..T-E15, T-E17..T-E19, T-E21..T-E28 (config, flags and messages of the
 // release: tests/config.test.mjs). Every test runs in a sandbox (tests/lib/sandbox.mjs)
 // with fake chat-media / chat-icons / chat-mark / chat-files parts from
 // tests/fixtures/fake-parts and a copy of the real ring. A sandbox's config enables every
@@ -248,14 +248,23 @@ for (const [set, kind] of [["host-layout-error", "LayoutError"], ["host-type-err
     }));
 }
 
-test("T-E10 a host edit that does not parse -> Fatal, no target written, the line names host; its twin passes", async () => {
-  await withSandbox({ parts: ["host-syntax/chat-media.mjs"], enabled: CM_MEDIA }, async (sb) => {
+test("T-E10 a host edit that does not parse: the only part -> Fatal, no target written, the line names host; " +
+  "beside the ring -> that part UNSAFE, the ring written; its twin passes", async () => {
+  await withSandbox({ parts: ["host-syntax/chat-media.mjs"], enabled: ["chat-media"] }, async (sb) => {
     const before = ext(sb);
     const r = await sb.run();
     assert.equal(r.code, 1);
     assert.match(r.out, /UNSAFE: parse host: /);
     assert.match(r.out, /Fatal: host does not parse/);
     assert.deepEqual(ext(sb), before);
+  });
+  await withSandbox({ parts: ["host-syntax/chat-media.mjs"], enabled: CM_MEDIA }, async (sb) => {
+    const r = await sb.run();
+    assert.equal(r.code, 1);
+    assert.match(r.out, /^  UNSAFE: chat-media\/host: build does not parse with it \(SyntaxError: .+\)$/m);
+    assert.doesNotMatch(r.out, /Fatal|UNSAFE: parse/);
+    assert.equal(sb.read("webview"), await ringOnly());
+    assert.deepEqual([sb.read("host"), sb.orig("host")], [PRISTINE.host, null]);
   });
   await withSandbox({ parts: ["two/chat-media.mjs"], enabled: CM_MEDIA }, async (sb) => {
     assert.equal((await sb.run()).code, 0);
@@ -550,7 +559,7 @@ test("T-E19 CLI promises: dry-run, exit codes, --forget, --status on v1, paused,
       assert.equal(sb.json("config").paused, false, `${args.join(" ")} left paused`);
     }
   });
-  await withSandbox({ parts: ["host-syntax/chat-media.mjs"], enabled: CM_MEDIA }, async (sb) => {
+  await withSandbox({ parts: ["host-syntax/chat-media.mjs"], enabled: ["chat-media"] }, async (sb) => {
     const r = await sb.run(["--ensure"]);
     assert.match(sysMsg(r), /Details: .*Fatal: host does not parse/);
   });
@@ -752,4 +761,106 @@ test("T-E25 a lock left by a run that no longer runs is removed at once; a live,
     }
     fs.rmSync(sb.statePath("lock"));
   });
+});
+
+// ---- degraded features (a plan that leaves optional features out) ------------------
+const DEGRADED_PARTS = ["degraded/chat-media.mjs", "two/chat-icons.mjs", ...NEW_FAKES];
+const DEG_LINES = [
+  /^  DEGRADED: chat-media\/webview: quote copy: W7 fake: the copy button moved$/m,
+  /^  DEGRADED: chat-media\/host: file tabs: H1 fake: no folder branch$/m,
+];
+
+test("T-E26 a plan with degraded features: DEGRADED lines, SAFE TO PATCH (degraded: ...), the part written, exit 1; " +
+  "--ensure says Partly applied once; --status names the features the file lacks", async () => {
+  await withSandbox({ parts: DEGRADED_PARTS }, async (sb) => {
+    const e = await sb.run(["--ensure"]);
+    const said = sysMsg(e);
+    assert.match(said, new RegExp(`^Claude Code chat patch \\(vscode-claude-code-patch\\): rebuilt for ${fx.version.replace(/\./g, "\\.")}; reload the VS Code window .*\\. ` +
+      "Partly applied \\(DEGRADED\\): chat-media \\(quote copy, file tabs\\); ask Claude to fix the Claude Code chat patch\\. Details: "));
+    for (const line of ["DEGRADED: chat-media/webview: quote copy: W7 fake: the copy button moved", "DEGRADED: chat-media/host: file tabs: H1 fake: no folder branch"]) {
+      assert.ok(said.includes(line), `${line}\n${said}`);
+    }
+    assert.doesNotMatch(said, /UNSAFE|A problem at session start/);
+    const w = sb.read("webview");
+    assert.ok(has(w, "CC-CODE") && has(w, "CC-HELP") && !has(w, "CC-QUOTE") && has(w, "CC-MARK") && has(w, "CC-FILES"), "written without quote copy");
+    assert.ok(has(sb.read("host"), "CC-CAPS") && !has(sb.read("host"), "CC-OPEN"), "written without file tabs");
+    assert.equal(sysMsg(await sb.run(["--ensure"])), "", "said on the session of the rebuild only, as UNSAFE");
+    const before = ext(sb);
+    for (const [args, verdict] of [[["--verify"], "SAFE TO PATCH"], [["--dry-run"], "SAFE TO PATCH \\(dry run\\)"]]) {
+      const v = await sb.run(args);
+      assert.equal(v.code, 1, `${args[0]}: a degraded part needs a repair\n${lines(v)}`);
+      for (const re of DEG_LINES) assert.match(v.out, re, args[0]);
+      assert.match(v.out, new RegExp(`^  chat-media: ${verdict} \\(degraded: quote copy, file tabs\\)$`, "m"), args[0]);
+      for (const id of ["context-meter", "chat-icons", "chat-mark", "chat-files"]) assert.match(v.out, new RegExp(`^  ${id}: ${verdict}$`, "m"), `${args[0]} ${id}`);
+      assert.doesNotMatch(lines(v), /UNSAFE|Fatal/, args[0]);
+    }
+    assert.deepEqual(ext(sb), before, "--verify and --dry-run write nothing");
+    const b = await sb.run();
+    assert.equal(b.code, 1, lines(b));
+    for (const re of DEG_LINES) assert.match(b.out, re);
+    assert.match(b.out, /^  \[\+\] chat-media applied \(degraded: quote copy, file tabs\)$/m);
+    for (const id of ["context-meter", "chat-icons", "chat-mark", "chat-files"]) assert.match(b.out, new RegExp(`^  \\[\\+\\] ${id} applied$`, "m"), id);
+    const s = await sb.run(["--status"]);
+    assert.equal(s.code, 0, lines(s));
+    assert.match(s.out, /^    note: chat-media is built without quote copy \(DEGRADED; missing CC-QUOTE\)$/m);
+    assert.match(s.out, /^    note: chat-media is built without file tabs \(DEGRADED; missing CC-OPEN\)$/m);
+    // (The "differ from the config" note is not checked here: the fake chat-icons draws a
+    // marker without configured buttons. T-J11 checks it with the real parts.)
+  });
+  // With an UNSAFE part beside it: both named, one request to fix.
+  await withSandbox({ parts: ["degraded/chat-media.mjs", "bad-degraded/chat-mark.mjs", "two/chat-icons.mjs", "two/chat-files.mjs"] }, async (sb) => {
+    const said = sysMsg(await sb.run(["--ensure"]));
+    assert.ok(said.includes("Not applied (UNSAFE): chat-mark; ask Claude to fix the Claude Code chat patch. " +
+      "Partly applied (DEGRADED): chat-media (quote copy, file tabs). Details: "), said);
+    assert.doesNotMatch(said, /A problem at session start/);
+    assert.ok(has(sb.read("webview"), "CC-CODE") && !has(sb.read("webview"), "CC-MARK"));
+  });
+});
+
+test("T-E27 an invalid degraded (not a list, an entry without reason, a reason of two lines) -> that part UNSAFE with the reason, the rest builds", () =>
+  withSandbox({ parts: ["bad-degraded/chat-media.mjs", "bad-degraded/chat-mark.mjs", "bad-degraded/chat-files.mjs", "two/chat-icons.mjs"] }, async (sb) => {
+    const v = await sb.run(["--verify"]);
+    assert.equal(v.code, 1);
+    assert.match(v.out, /^  UNSAFE: chat-media\/webview: degraded is not a list$/m);
+    assert.match(v.out, /^  UNSAFE: chat-mark\/webview: degraded 0 is not \{feature, reason\} of one-line texts$/m);
+    assert.match(v.out, /^  UNSAFE: chat-files\/webview: degraded 1 is not \{feature, reason\} of one-line texts$/m);
+    for (const id of ["context-meter", "chat-icons"]) assert.match(v.out, new RegExp(`^  ${id}: SAFE TO PATCH$`, "m"));
+    assert.doesNotMatch(v.out, /DEGRADED|line two/);
+    const r = await sb.run();
+    assert.equal(r.code, 1);
+    const w = sb.read("webview");
+    assert.ok(has(w, "CC-BTN:context") && has(w, "CC-SEND"));
+    for (const m of ["CC-CTX", "CC-MARK", "CC-FILES"]) assert.ok(!has(w, m), m);
+    assert.deepEqual([sb.read("host"), sb.orig("host")], [PRISTINE.host, null]);
+  }));
+
+test("T-E28 parse failure: the one part that breaks it is UNSAFE and the rest written; one part alone or two breaking parts -> Fatal, nothing written", async () => {
+  await withSandbox({ parts: ["two/chat-media.mjs", "two/chat-icons.mjs", "parse-break/chat-mark.mjs", "two/chat-files.mjs"] }, async (sb) => {
+    const v = await sb.run(["--verify"]);
+    assert.equal(v.code, 1);
+    assert.match(v.out, /^  UNSAFE: chat-mark\/webview: build does not parse with it \(SyntaxError: .+\)$/m);
+    for (const id of ["context-meter", "chat-media", "chat-icons", "chat-files"]) assert.match(v.out, new RegExp(`^  ${id}: SAFE TO PATCH$`, "m"), id);
+    const r = await sb.run();
+    assert.equal(r.code, 1, lines(r));
+    assert.equal(r.out.split("\n").filter((l) => l.includes("UNSAFE")).length, 1, r.out);
+    assert.doesNotMatch(lines(r), /Fatal|UNSAFE: parse/);
+    const w = sb.read("webview");
+    for (const m of ["CC-BTN:context", "CC-CTX", "CC-SEND", "CC-FILES", "CC-SESS"]) assert.ok(has(w, m), m);
+    assert.ok(!has(w, "CC-MARK"));
+    assert.ok(has(sb.read("host"), "CC-OPEN"));
+  });
+  for (const [what, parts, enabled] of [
+    ["the only part", ["parse-break/chat-mark.mjs"], ["chat-mark"]],
+    ["two breaking parts", ["parse-break/chat-mark.mjs", "parse-break/chat-files.mjs"], ["context-meter", "chat-mark", "chat-files"]],
+  ]) {
+    await withSandbox({ parts, enabled }, async (sb) => {
+      const before = ext(sb);
+      const r = await sb.run();
+      assert.equal(r.code, 1, what);
+      assert.match(r.out, /^  UNSAFE: parse webview: SyntaxError/m, what);
+      assert.match(r.out, /^  Fatal: webview does not parse after the build - nothing written to any target$/m, what);
+      assert.doesNotMatch(r.out, /build does not parse with it/, what);
+      assert.deepEqual(ext(sb), before, `${what}: something written`);
+    });
+  }
 });

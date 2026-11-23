@@ -59,6 +59,17 @@ export const MARKERS = Object.freeze({
   "chat-attention": { webview: ["CC-ATTN"] },
 });
 
+/**
+ * Markers of optional features and the features they carry: a build may leave
+ * them out (DEGRADED) and still write the rest of the part. --status names the
+ * features a file lacks. Must agree with FEATURES of parts/chat-media.mjs.
+ */
+export const OPTIONAL_MARKERS = Object.freeze({
+  "chat-media": Object.freeze({
+    "CC-URL": "md links, md images", "CC-LINK": "md links", "CC-MDIMG": "md images", "CC-QUOTE": "quote copy", "CC-OPEN": "file tabs",
+  }),
+});
+
 /** Any marker of our namespace. Every guard sees this, not a list. */
 export const ANY_MARKER = /\/\*CC-[A-Z]+(?::[\w-]+)?\*\//;
 const ANY_MARKER_ALL = /\/\*(CC-[A-Z]+(?::[\w-]+)?)\*\//g;
@@ -111,7 +122,7 @@ chat-icons (your own composer buttons, from --buttons), chat-attention (experime
 the agent's marked lines, under the files button).
 
   (no flag)              build every enabled part from the pristine copy and write what changed
-  --verify               per installation, target and part: SAFE TO PATCH or UNSAFE; writes nothing
+  --verify               per installation, target and part: SAFE TO PATCH, DEGRADED or UNSAFE; writes nothing
   --enable <id>          enable a part and build          (parts: ${PARTS.join(", ")})
   --disable <id>         disable a part and build without it
   --language <en|ru>     language of the labels, tooltips and texts the patch adds; builds
@@ -644,6 +655,14 @@ function checkPlan(id, target, plan, srcLength, toolbar, toolbarError) {
     if (marks.length !== 1) throw new Error(`edit ${i} carries ${marks.length} CC markers, expected exactly 1`);
     if (!onRow(row, marks[0])) throw new Error(`edit ${i} carries ${marks[0]}, not one of its own (${row.join(", ")})`);
   });
+  // Optional features a part left out of this plan; the rest of its edits are built.
+  if (plan.degraded !== undefined) {
+    if (!Array.isArray(plan.degraded)) throw new Error("degraded is not a list");
+    plan.degraded.forEach((d, i) => {
+      const line = (v) => typeof v === "string" && v.trim() !== "" && !/[\r\n]/.test(v);
+      if (!d || !line(d.feature) || !line(d.reason)) throw new Error(`degraded ${i} is not {feature, reason} of one-line texts`);
+    });
+  }
   if (requires.includes(PLUMBING)) {
     if (!toolbar) throw new Error(`${PLUMBING} impossible: ${toolbarError}`);
     if (PLUMBING_NAMES.includes(toolbar.ctx)) {
@@ -652,11 +671,16 @@ function checkPlan(id, target, plan, srcLength, toolbar, toolbarError) {
   }
 }
 
-/** plan() of one part on each of its targets; the whole part or nothing. */
+/**
+ * plan() of one part on each of its targets; the whole part or nothing. A plan may
+ * leave optional features out (`degraded`): the part is built without them, and
+ * they come back as [{target, feature, reason}].
+ */
 async function planPart(R, lib, inst, id, T, toolbar, toolbarError, options) {
   const loaded = await loadPart(R, id);
   if (loaded.error) return { error: `${id}: ${loaded.error}` };
   const plans = {};
+  const degraded = [];
   for (const target of partTargets(id)) {
     const src = T[target].pristine;
     try {
@@ -664,11 +688,12 @@ async function planPart(R, lib, inst, id, T, toolbar, toolbarError, options) {
       const plan = loaded.mod.plan(target, src, ctx);
       checkPlan(id, target, plan, src.length, toolbar, toolbarError);
       plans[target] = plan;
+      for (const d of plan.degraded || []) degraded.push({ target, feature: d.feature, reason: d.reason });
     } catch (err) {
       return { error: `${id}/${target}: ${firstLine(err)}` }; // any exception, not only LayoutError
     }
   }
-  return { plans };
+  return { plans, degraded };
 }
 
 /* ------------------------------------------------------------------- build */
@@ -728,6 +753,7 @@ async function buildInstall(R, inst, cfg, mode) {
   const featureSet = featureSetOf(R, cfg);
   const options = optionsOf(cfg, R.platform);
   const unsafe = new Map();
+  const degraded = new Map(); // id -> [{target, feature, reason}]
   const refuse = (id, reason) => {
     if (unsafe.has(id)) return;
     unsafe.set(id, reason);
@@ -765,10 +791,16 @@ async function buildInstall(R, inst, cfg, mode) {
       for (const id of toPlan) {
         const r = await planPart(R, lib, inst, id, T, toolbar, panel.toolbarError, options);
         if (r.error) refuse(id, r.error);
-        else plans.set(id, r.plans);
+        else {
+          plans.set(id, r.plans);
+          if (r.degraded.length) degraded.set(id, r.degraded);
+        }
       }
     }
   }
+  // Features a built part left out: one line each, and " (degraded: ...)" after its verdict.
+  const degradedOf = (id) => (degraded.has(id) && !unsafe.has(id) ? unique(degraded.get(id).map((d) => d.feature)) : []);
+  const degradedTail = (id) => (degradedOf(id).length ? ` (degraded: ${degradedOf(id).join(", ")})` : "");
   // A part that plans no edit at all (chat-icons without buttons) says why instead of "applied".
   const empty = (id) => plans.has(id) && Object.values(plans.get(id)).every((p) => p.edits.length === 0);
   const emptyWhy = (id) => {
@@ -791,10 +823,39 @@ async function buildInstall(R, inst, cfg, mode) {
       }
     }
   }
+
+  // Parse each assembled target. On a failure, assemble once per part with that part
+  // left out (in memory): the parts whose removal alone makes every target parse are
+  // refused and the rest is built. No single removal helps: nothing is written (Fatal).
+  const parseOf = (b) => TARGETS.filter((t) => b[t] && (b[t].parseError = parseError(t, b[t].text)));
+  const assembleAll = (ids) => Object.fromEntries(TARGETS.map((t) => [t, ids.length ? assemble(lib, T, t, ids, plans, toolbar) : null]));
+  let parseFailed = parseOf(built);
+  if (parseFailed.length && parts.length > 1) {
+    const guilty = parts.filter((id) => {
+      const b = assembleAll(parts.filter((x) => x !== id));
+      return TARGETS.every((t) => !b[t] || !b[t].off.length) && !parseOf(b).length;
+    });
+    for (const id of guilty) {
+      const t = parseFailed.find((x) => partTargets(id).includes(x)) || parseFailed[0];
+      refuse(id, `${id}/${t}: build does not parse with it (${built[t].parseError})`);
+    }
+    if (guilty.length) {
+      parts = parts.filter((id) => !unsafe.has(id));
+      Object.assign(built, assembleAll(parts));
+      parseFailed = parseOf(built);
+    }
+  }
+
   for (const id of cfg.enabled) if (unsafe.has(id)) R.problem(`  UNSAFE: ${unsafe.get(id)}`);
   if (unsafe.size) ok = false;
+  // A degraded part is built and written, but it needs a repair: exit 1, and --ensure says so.
+  const isDegraded = cfg.enabled.some((id) => degradedOf(id).length);
+  for (const id of cfg.enabled) {
+    if (!degradedOf(id).length) continue;
+    for (const d of degraded.get(id)) R.problem(`  DEGRADED: ${id}/${d.target}: ${d.feature}: ${d.reason}`);
+    R.degraded.set(id, unique([...(R.degraded.get(id) || []), ...degradedOf(id)]));
+  }
 
-  const parseFailed = TARGETS.filter((t) => built[t] && (built[t].parseError = parseError(t, built[t].text)));
   for (const t of parseFailed) R.problem(`  UNSAFE: parse ${t}: ${built[t].parseError}`);
   if (parseFailed.length) {
     R.problem(`  Fatal: ${parseFailed.join(" and ")} does not parse after the build - nothing written to any target`);
@@ -817,14 +878,14 @@ async function buildInstall(R, inst, cfg, mode) {
   if (!mode.write) {
     for (const id of cfg.enabled) {
       if (unsafe.has(id)) continue;
-      R.say(`  ${id}: SAFE TO PATCH${mode.verify ? "" : " (dry run)"}`);
+      R.say(`  ${id}: SAFE TO PATCH${mode.verify ? "" : " (dry run)"}${degradedTail(id)}`);
       if (empty(id)) R.say(`    ${id}: ${emptyWhy(id)}`);
     }
     for (const t of TARGETS) {
       if (built[t] && built[t].text !== T[t].cur) R.say(`  [dry-run] would write ${t}`);
       if (restore[t]) R.say(`  [dry-run] would restore ${t} from ${path.basename(T[t].orig)}`);
     }
-    return { ok, cache: {}, ledger: {} };
+    return { ok, cache: {}, ledger: {}, degraded: isDegraded };
   }
 
   // Write host first, then webview; a failed host drops the host parts from webview.
@@ -866,8 +927,8 @@ async function buildInstall(R, inst, cfg, mode) {
       }
     }
   }
-  if (ok) for (const id of cfg.enabled) R.say(empty(id) ? `  [=] ${id}: ${emptyWhy(id)}` : `  [+] ${id} applied`);
-  return { ok, cache, ledger, changed };
+  if (ok) for (const id of cfg.enabled) R.say(empty(id) ? `  [=] ${id}: ${emptyWhy(id)}` : `  [+] ${id} applied${degradedTail(id)}`);
+  return { ok, cache, ledger, changed, degraded: isDegraded };
 }
 
 /**
@@ -894,7 +955,7 @@ async function buildAll(R, cfg, mode, installs = findInstalls(R)) {
       code = 1;
       continue;
     }
-    if (!r.ok) code = 1;
+    if (!r.ok || r.degraded) code = 1;
     Object.assign(cache, r.cache);
     if (Object.keys(r.ledger).length) ledgerAdds[inst.version] = r.ledger;
     if (r.changed) R.wrote.push(inst.version);
@@ -1240,6 +1301,15 @@ async function cmdStatus(R) {
       if (JSON.stringify(present) !== JSON.stringify(want)) {
         R.say(`    note: the parts in the file differ from the config (found: ${present.join(", ") || "none"}) - an UNSAFE part, or the build of a previous run`);
       }
+      // A part in the file without some of its optional markers was built DEGRADED.
+      for (const id of present) {
+        const opt = OPTIONAL_MARKERS[id] || {};
+        const missing = (MARKERS[id][t] || []).filter((m) => !m.endsWith(":*") && !marks.includes(m));
+        if (missing.length && missing.every((m) => Object.hasOwn(opt, m))) {
+          const features = unique(missing.flatMap((m) => opt[m].split(", ")));
+          R.say(`    note: ${id} is built without ${features.join(", ")} (DEGRADED; missing ${missing.join(", ")})`);
+        }
+      }
     }
   }
   let settings = null;
@@ -1339,14 +1409,17 @@ function parseArgs(argv) {
 
 /**
  * What --ensure says, as the systemMessage of its one JSON line: a rebuild (reload
- * the window), the parts left UNSAFE (ask Claude to fix the patch), any other
- * problem; null when there is nothing to say.
+ * the window), the parts left UNSAFE and the parts built without some features
+ * (DEGRADED; both: ask Claude to fix the patch), any other problem; null when
+ * there is nothing to say.
  */
 function ensureMessage(R) {
   const say = [];
+  const partly = [...R.degraded].filter(([id]) => !R.unsafeIds.has(id)).map(([id, features]) => `${id} (${features.join(", ")})`);
   if (R.wrote.length) say.push(`rebuilt for ${R.wrote.join(", ")}; reload the VS Code window to see it (Ctrl+Shift+P -> Developer: Reload Window).`);
   if (R.unsafeIds.size) say.push(`Not applied (UNSAFE): ${[...R.unsafeIds].join(", ")}; ask Claude to fix the Claude Code chat patch.`);
-  else if (R.problems.length) say.push("A problem at session start; ask Claude to check the Claude Code chat patch.");
+  if (partly.length) say.push(`Partly applied (DEGRADED): ${partly.join(", ")}${R.unsafeIds.size ? "." : "; ask Claude to fix the Claude Code chat patch."}`);
+  else if (!R.unsafeIds.size && R.problems.length) say.push("A problem at session start; ask Claude to check the Claude Code chat patch.");
   if (R.problems.length) say.push(`Details: ${R.problems.join(" | ")}`);
   return say.length ? `${ENSURE_PREFIX} ${say.join(" ")}` : null;
 }
@@ -1374,6 +1447,7 @@ export async function run(argv, env = process.env, io = {}) {
     problems: [],
     wrote: [],
     unsafeIds: new Set(),
+    degraded: new Map(), // part id -> the features its build left out
     modules: new Map(),
     lib: null,
     code: null,

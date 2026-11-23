@@ -8,12 +8,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { loadFixtures, skipWithoutFixtures, skipUnlessReference } from "./lib/fixtures.mjs";
+import { loadFixtures, loadSibling, skipWithoutFixtures, skipUnlessReference } from "./lib/fixtures.mjs";
 import {
   loadPart, runPlan, planError, contractProblems, markerCounts, MARKERS, build, unbuild, sha1,
   parseWebview, parseHost, nodeCheck, editOnce, editRange, definitionOf, toolbarOf,
 } from "./lib/b-harness.mjs";
-import { ANCHORS, HOST_RES, PLACEHOLDERS, LANGUAGES, LANG_PLACEHOLDER, helpersText } from "../parts/chat-media.mjs";
+import { ANCHORS, HOST_RES, PLACEHOLDERS, LANGUAGES, LANG_PLACEHOLDER, FEATURES, helpersText } from "../parts/chat-media.mjs";
 import { hostSnippets, H2_ORDER } from "../assets/host-snippets.mjs";
 import { matchBracket, makeCtx, escapeRe as escRe } from "../lib/layout.mjs";
 
@@ -50,7 +50,37 @@ const TEXT = {
   },
 };
 const TXT = TEXT.en;
-const CYR = "C:\\Users\\example\\\u0442\u0435\u0441\u0442 \u043f\u0430\u043f\u043a\u0430\\\u043a\u0430\u0440\u0442\u0438\u043d\u043a\u0430.png";
+
+/**
+ * A plan that left exactly the features `want` out ([[feature, reason label], ...]
+ * in the plan's order): one degraded entry each, its one-line reason led by the
+ * label; the markers only those features carry are absent, every other marker of
+ * the row is there once, and the build parses. Returns the built text.
+ */
+function assertDegraded(plan, target, text, want, what = "") {
+  assert.deepEqual(plan.degraded.map((d) => d.feature), want.map(([f]) => f), `${what}: ${JSON.stringify(plan.degraded)}`);
+  plan.degraded.forEach((d, i) => assert.ok(d.reason.startsWith(want[i][1]) && !/[\r\n]/.test(d.reason), `${what}: ${d.reason}`));
+  assert.deepEqual(contractProblems("chat-media", target, text, plan), [], what);
+  const out = new Set(want.map(([f]) => f));
+  const features = Object.values(FEATURES);
+  // A marker goes only when every feature that carries it is out (CC-URL: links and images).
+  const gone = (m) => features.some((f) => f.markers.includes(m)) && features.filter((f) => f.markers.includes(m)).every((f) => out.has(f.name));
+  const row = Object.fromEntries(Object.entries(MARKERS["chat-media"][target]).filter(([m]) => !gone(m)));
+  const built = build(text, plan.edits);
+  assert.deepEqual(markerCounts(built), row, what);
+  (target === "host" ? parseHost : parseWebview)(built);
+  return built;
+}
+/** Edit texts of a plan without the edits that carry one of `markers`. */
+const textsWithout = (plan, ...markers) => plan.edits.map((e) => e.text).filter((t) => !markers.some((m) => t.includes(`/*${m}*/`)));
+/** `text` with the only occurrence of `from` inside [start, end) replaced by `to`. */
+function swapIn(text, start, end, from, to) {
+  const seg = text.slice(start, end);
+  assert.equal(seg.split(from).length - 1, 1, `${JSON.stringify(from)} must occur once in [${start}, ${end})`);
+  return text.slice(0, start) + seg.replace(from, () => to) + text.slice(end);
+}
+
+const CYR ="C:\\Users\\example\\\u0442\u0435\u0441\u0442 \u043f\u0430\u043f\u043a\u0430\\\u043a\u0430\u0440\u0442\u0438\u043d\u043a\u0430.png";
 
 // ---- T-M1 ----------------------------------------------------------------------
 test("T-M1 anchors: every chat-media anchor and host derivation occurs exactly once", { skip: noFx }, () => {
@@ -59,6 +89,7 @@ test("T-M1 anchors: every chat-media anchor and host derivation occurs exactly o
   assert.deepEqual(contractProblems("chat-media", "webview", src.webview, plans.webview), []);
   assert.deepEqual(contractProblems("chat-media", "host", src.host, plans.host), []);
   assert.deepEqual(plans.webview.requires, []);
+  assert.deepEqual([plans.webview.degraded, plans.host.degraded], [[], []], "the fixture builds every feature");
 });
 
 test("T-M1 a prop added to a destructured parameter (as links:X=\"live\" in 2.1.286) changes no derived name", { skip: noFx }, () => {
@@ -79,7 +110,7 @@ test("T-M1 a prop added to a destructured parameter (as links:X=\"live\" in 2.1.
   assert.deepEqual(plan.edits.map((e) => e.text), edits.map((e) => e.text));
 });
 
-test("T-M1 host H1 with and without the exists flag of 2.1.284 plans, CC-OPEN reads the flag; a flag its catch does not clear is refused", { skip: noFx }, () => {
+test("T-M1 host H1 with and without the exists flag of 2.1.284 plans, CC-OPEN reads the flag; a flag its catch does not clear leaves file tabs out", { skip: noFx }, () => {
   const m = HOST_RES.H1.exec(src.host);
   const [whole, uri, , p, flag] = m;
   // Both shapes from whichever one the fixture has: up to 2.1.283 `let U=V.Uri.file(P);`
@@ -101,10 +132,12 @@ test("T-M1 host H1 with and without the exists flag of 2.1.284 plans, CC-OPEN re
     parseHost(build(host, plan.edits));
   }
   // Half a flag: declared and never cleared (refused by planHost), cleared and never declared (no H1 match).
+  // H1 is optional: the part is built without CC-OPEN, the five handlers unchanged.
   for (const text of [flagged.replace(/catch\{[^}]*\}$/, () => "catch{}"), plain.replace(/catch\{\}$/, () => `catch{${f}=!1}`)]) {
-    const e = planError(media, "host", { ...src, host: editOnce(src.host, whole, text) });
-    assert.equal(e.name, "LayoutError");
-    assert.ok(e.message.startsWith("H1 "), e.message);
+    const host = editOnce(src.host, whole, text);
+    const plan = runPlan(media, "host", { ...src, host });
+    assertDegraded(plan, "host", host, [["file tabs", "H1 "]], text);
+    assert.deepEqual(textsWithout(plan), textsWithout(plans.host, "CC-OPEN"));
   }
 });
 
@@ -125,10 +158,13 @@ test("T-M1 host H1 with the reveal call bare (up to 2.1.319) or wrapped in a hel
     assert.equal(open.at, m.index + text.length, `${shape}: CC-OPEN after the catch`);
     parseHost(build(host, plan.edits));
   }
-  // A wrapper that does not close around the call is no H1.
-  const e = planError(media, "host", { ...src, host: editOnce(src.host, whole, wrapped.replace("));return}", ");return}")) });
-  assert.equal(e.name, "LayoutError");
-  assert.ok(e.message.startsWith("H1 "), e.message);
+  // A wrapper that does not close around the call is no H1: file tabs are left out.
+  // (That host does not parse itself, so only the plan is checked.)
+  const host = editOnce(src.host, whole, wrapped.replace("));return}", ");return}"));
+  const plan = runPlan(media, "host", { ...src, host });
+  assert.deepEqual(plan.degraded.map((d) => d.feature), ["file tabs"]);
+  assert.ok(plan.degraded[0].reason.startsWith("H1 "), plan.degraded[0].reason);
+  assert.deepEqual(textsWithout(plan), textsWithout(plans.host, "CC-OPEN"));
 });
 
 test("T-M1 names and offsets equal the 2.1.280 reference tables; W2-W6 texts byte for byte", { skip: refOnly }, () => {
@@ -150,6 +186,7 @@ test("T-M1 names and offsets equal the 2.1.280 reference tables; W2-W6 texts byt
   assert.deepEqual(plans.host.edits.map((e) => [e.at, e.text]),
     [...H2_ORDER.map((k) => [3470874, s[k]]), [3479274, s.open]]);
   assert.deepEqual(plans.host.symbols, { request: "$", uri: "W", path: "z" });
+  assert.deepEqual([w.degraded, plans.host.degraded], [[], []]);
 });
 
 // ---- T-M2, T-M3 ----------------------------------------------------------------
@@ -711,32 +748,48 @@ test("T-M5 cards: code block and markdown image build a card; the card renders b
 });
 
 // ---- W3 from 2.1.296: the options come from a platform function -------------------
-const spreadShape = src && /\{\.\.\.[\w$]+\([\w$]+,[\w$]+\),components:\{/.test(src.webview);
-test("T-M3b W3 on a spread options call: CC-URL after the spread, the platform's Windows filter as fallback", { skip: noFx || (!spreadShape && "fixture has no spread options call") }, () => {
-  const { edits, symbols } = plans.webview;
+// Only 2.1.296 to 2.1.300 spread them; on another fixture these tests take the 2.1.296
+// sibling, so the shape keeps its tests whatever CCP_FIXTURES names.
+const SPREAD = /\{\.\.\.[\w$]+\([\w$]+,[\w$]+\),components:\{/;
+const spreadShape = src && SPREAD.test(src.webview);
+const spreadSib = src && !spreadShape ? loadSibling("2.1.296") : { fx: null, skip: false };
+const spreadSkip = noFx || spreadSib.skip;
+let spreadMemo = null;
+/** The spread-shape sources and their plan: the fixture's own, or the 2.1.296 sibling's. */
+function spreadCase() {
+  if (spreadMemo) return spreadMemo;
+  const s = spreadShape ? src : { webview: spreadSib.fx.read("index.js.orig"), host: spreadSib.fx.read("extension.js"), version: spreadSib.fx.version };
+  assert.match(s.webview, SPREAD, `${s.version} spreads the markdown options`);
+  return (spreadMemo = { s, plan: spreadShape ? plans.webview : runPlan(media, "webview", s) });
+}
+test("T-M3b W3 on a spread options call: CC-URL after the spread, the platform's Windows filter as fallback", { skip: spreadSkip }, () => {
+  const { s, plan } = spreadCase();
+  const { edits, symbols } = plan;
+  assert.deepEqual(plan.degraded, []);
   const url = edits.find((e) => e.text.startsWith("/*CC-URL*/"));
-  const call = src.webview.lastIndexOf(`${symbols.markdown},{`, url.at);
-  assert.match(src.webview.slice(call, url.at), /^[\w$]+,\{\.\.\.[\w$]+\([\w$]+,[\w$]+\),$/, "right after the spread, so our key wins");
-  assert.ok(src.webview.startsWith("components:{", url.at));
+  const call = s.webview.lastIndexOf(`${symbols.markdown},{`, url.at);
+  assert.match(s.webview.slice(call, url.at), /^[\w$]+,\{\.\.\.[\w$]+\([\w$]+,[\w$]+\),$/, "right after the spread, so our key wins");
+  assert.ok(s.webview.startsWith("components:{", url.at));
   const help = edits.find((e) => e.text.startsWith("/*CC-HELP*/")).text;
   const filter = /urlFilter:([\w$]+),/.exec(help)[1];
-  assert.match(src.webview, new RegExp(`urlTransform:${filter.replace(/\$/g, "\\$")}\\}:\\{remarkPlugins:`), "the filter the platform function hands live Windows links");
-  parseWebview(build(src.webview, edits));
+  assert.match(s.webview, new RegExp(`urlTransform:${filter.replace(/\$/g, "\\$")}\\}:\\{remarkPlugins:`), "the filter the platform function hands live Windows links");
+  parseWebview(build(s.webview, edits));
 });
 
-test("T-M3b W3 refuses a platform function or filter of another shape", { skip: noFx || (!spreadShape && "fixture has no spread options call") }, () => {
-  const help = plans.webview.edits.find((e) => e.text.startsWith("/*CC-HELP*/")).text;
+test("T-M3b W3 leaves md links and md images out on a platform function or filter of another shape", { skip: spreadSkip }, () => {
+  const { s, plan } = spreadCase();
+  const help = plan.edits.find((e) => e.text.startsWith("/*CC-HELP*/")).text;
   const filter = /urlFilter:([\w$]+),/.exec(help)[1];
-  const def = src.webview.indexOf(`function ${filter}(`);
+  const def = s.webview.indexOf(`function ${filter}(`);
   const cases = [
-    ["W3 platform options", editOnce(src.webview, "urlTransform:void 0}}", "urlTransform:null}}")],
-    ["W3 platform filter", editRange(src.webview, def, def + 200, "return ", "return void ")],
+    ["W3 platform options", editOnce(s.webview, "urlTransform:void 0}}", "urlTransform:null}}")],
+    ["W3 platform filter", editRange(s.webview, def, def + 200, "return ", "return void ")],
   ];
   for (const [label, webview] of cases) {
-    assert.notEqual(webview, src.webview, label);
-    const e = planError(media, "webview", { ...src, webview });
-    assert.equal(e.name, "LayoutError", label);
-    assert.ok(e.message.startsWith(label + ":"), `${label} -> ${e.message}`);
+    assert.notEqual(webview, s.webview, label);
+    const p = runPlan(media, "webview", { ...s, webview });
+    assertDegraded(p, "webview", webview, [["md links", label + ":"], ["md images", label + ":"]], label);
+    assert.ok(p.edits[0].text.includes("urlFilter:void 0,"), `${label}: no filter name in the helper block`);
   }
 });
 
@@ -755,20 +808,23 @@ test("T-M3c W3 on a call with its own urlTransform: CC-URL right after it, the p
   parseWebview(build(src.webview, edits));
 });
 
-test("T-M3c W3 refuses an own urlTransform that is not the platform function's", { skip: noFx || (!ownShape && "fixture has no explicit urlTransform in the call") }, () => {
+test("T-M3c W3 leaves md links and md images out when the own urlTransform is not the platform function's", { skip: noFx || (!ownShape && "fixture has no explicit urlTransform in the call") }, () => {
   const m = /let\{remarkPlugins:([\w$]+),urlTransform:([\w$]+)\}=/.exec(src.webview);
   const webview = src.webview.slice(0, m.index) + `let{remarkPlugins:${m[1]},urlTransforn:${m[2]}}=` + src.webview.slice(m.index + m[0].length);
-  const e = planError(media, "webview", { ...src, webview });
-  assert.equal(e.name, "LayoutError");
-  assert.ok(e.message.startsWith("W3 platform destructure:"), e.message);
+  const plan = runPlan(media, "webview", { ...src, webview });
+  const label = "W3 platform destructure:";
+  assertDegraded(plan, "webview", webview, [["md links", label], ["md images", label]]);
+  assert.ok(plan.edits[0].text.includes("urlFilter:void 0,"));
+  assert.deepEqual(textsWithout(plan, "CC-HELP"), textsWithout(plans.webview, "CC-HELP", "CC-URL", "CC-LINK", "CC-MDIMG"), "the rest as built on the fixture");
 });
 
-test("T-M3c W3 refuses a call whose own urlTransform is not its last key before components:", { skip: noFx }, () => {
+test("T-M3c W3 leaves md links and md images out when the call's own urlTransform is not its last key before components:", { skip: noFx }, () => {
   const comps = src.webview.indexOf("components:", plans.webview.edits.find((e) => e.text.startsWith("/*CC-URL*/")).at);
   const webview = src.webview.slice(0, comps) + "urlTransform:void 0,rehypePlugins:[]," + src.webview.slice(comps);
-  const e = planError(media, "webview", { ...src, webview });
-  assert.equal(e.name, "LayoutError");
-  assert.ok(e.message.startsWith("W3 own urlTransform:") || e.message.startsWith("W3 platform destructure:"), e.message);
+  const plan = runPlan(media, "webview", { ...src, webview });
+  // Either label: which check sees it first depends on the shape of the call.
+  assertDegraded(plan, "webview", webview, [["md links", "W3 "], ["md images", "W3 "]]);
+  assert.ok(/^W3 (own urlTransform|platform destructure):/.test(plan.degraded[0].reason), plan.degraded[0].reason);
 });
 
 // ---- W7: a copy button on blockquotes ----------------------------------------------
@@ -798,33 +854,37 @@ test("T-M7 W7 plan: one key in the components map of the react-markdown call, th
   parseWebview(build(src.webview, edits));
 });
 
-test("T-M7 W7 refuses a bundle whose components map or copy button moved", { skip: noFx }, () => {
+test("T-M7 W7 leaves quote copy out when its components map or copy button moved; the cards stay", { skip: noFx }, () => {
   const { symbols } = plans.webview;
   const copyAt = src.webview.indexOf(ANCHORS.code) + ANCHORS.code.length;
   const urlAt = plans.webview.edits.find((e) => e.text.startsWith("/*CC-URL*/")).at;
   const call = src.webview.lastIndexOf(`${symbols.markdown},{`, urlAt);
   const comps = src.webview.indexOf("components:", call);
+  const quote = (label) => [["quote copy", label + ":"]];
   const cases = [
-    ["W7 markdown components", editRange(src.webview, call, comps + 11, "components:", "componentz:")],
-    ["W7 copy button", editRange(src.webview, copyAt, copyAt + 200, ".current?.textContent", ".current?.innerText")],
-    ["W7 copy button", editRange(src.webview, copyAt, copyAt + 200, ".copyButton}", ".copyBtn}")],
+    // The react-markdown call's own components key: W3 (links, images) and W7 both stand on it.
+    ["W7 markdown components", editRange(src.webview, call, comps + 11, "components:", "componentz:"),
+      [["md links", "W7 markdown components:"], ["md images", "W7 markdown components:"], ["quote copy", "W7 markdown components:"]]],
+    ["W7 copy button", editRange(src.webview, copyAt, copyAt + 600, ".copyButton}", ".copyBtn}"), quote("W7 copy button")],
     // The copy button must be the wrapper's first child: one drawn further on is another element's.
-    ["W7 copy button", src.webview.slice(0, copyAt) + `${symbols.jsx}("span",{}),` + src.webview.slice(copyAt)],
+    ["W7 copy button", src.webview.slice(0, copyAt) + `${symbols.jsx}("span",{}),` + src.webview.slice(copyAt), quote("W7 copy button")],
   ];
   if (memoShape) {
     const q = plans.webview.edits.find((e) => e.text.startsWith("/*CC-QUOTE*/")).at;
     const name = /([\w$]+)=[\w$]+\(\(\)=>\(\{$/.exec(src.webview.slice(q - 40, q))[1];
     const def = src.webview.lastIndexOf(`${name}=`, q);
     // The memo is the call's own (same name) and holds the markdown img component.
-    // The second case breaks W5 too: it holds because planWebview checks the memo before W5.
-    cases.push(["W7 components memo", editRange(src.webview, def, def + name.length + 1, `${name}=`, `${name}x=`)]);
-    cases.push(["W7 components memo", editRange(src.webview, q, call, "img:(", "imx:(")]);
+    // The second case breaks W5 too: md images go with quote copy, each with its own reason.
+    cases.push(["W7 components memo", editRange(src.webview, def, def + name.length + 1, `${name}=`, `${name}x=`), quote("W7 components memo")]);
+    cases.push(["W7 components memo", editRange(src.webview, q, call, "img:(", "imx:("),
+      [["md images", "W5 markdown img:"], ["quote copy", "W7 components memo:"]]]);
   }
-  for (const [label, webview] of cases) {
+  for (const [label, webview, want] of cases) {
     assert.notEqual(webview, src.webview, label);
-    const e = planError(media, "webview", { ...src, webview });
-    assert.equal(e.name, "LayoutError", label);
-    assert.ok(e.message.startsWith(label + ":"), `${label} -> ${e.message}`);
+    const plan = runPlan(media, "webview", { ...src, webview });
+    assertDegraded(plan, "webview", webview, want, label);
+    assert.equal(plan.symbols.copyButton, null, label);
+    assert.ok(plan.edits[0].text.includes(`copy:void 0,css:${symbols.css}}}`), `${label}: no copy button in the helper block`);
   }
 });
 
@@ -1015,22 +1075,47 @@ test("host: a colon after the drive (an NTFS stream) is refused in every branch 
 // ---- T-N5, T-N6, T-N10: chat-media side --------------------------------------------
 const rename = (a) => a.slice(0, 2) + "Q" + a.slice(3);
 
-test("T-N5/T-N6 chat-media webview anchors renamed or doubled: chat-media refuses naming it, chat-icons plans", { skip: noFx }, () => {
+test("T-N5/T-N6 chat-media webview anchors renamed or doubled: chat-media refuses naming it (\".urlTransform||\": md links and md images left out), chat-icons plans", { skip: noFx }, () => {
   for (const a of Object.values(ANCHORS)) {
     for (const webview of [editOnce(src.webview, a, rename(a)), src.webview + "\n/*" + a + "*/"]) {
-      const e = planError(media, "webview", { ...src, webview });
-      assert.equal(e.name, "LayoutError");
-      assert.ok(e.message.includes(a), `${e.message} should name ${a}`);
+      if (a === ANCHORS.urlTransform) {
+        // The stock filter's anchor belongs to md links and md images only.
+        const plan = runPlan(media, "webview", { ...src, webview });
+        assertDegraded(plan, "webview", webview, [["md links", "W3 anchor:"], ["md images", "W3 anchor:"]]);
+        assert.ok(plan.degraded.every((d) => d.reason.includes(a)), `${JSON.stringify(plan.degraded)} should name ${a}`);
+      } else {
+        const e = planError(media, "webview", { ...src, webview });
+        assert.equal(e.name, "LayoutError");
+        assert.ok(e.message.includes(a), `${e.message} should name ${a}`);
+      }
       assert.equal(runPlan(icons, "webview", { ...src, webview, options: ICON_OPTIONS }).edits.length, 4);
     }
   }
 });
 
-test("T-N5/T-N6 host H1 and H2 renamed or doubled (whole match): chat-media refuses naming it", { skip: noFx }, () => {
+/**
+ * The text a host derivation stands on: H1's whole match; for H2 (which consumes
+ * only the signature) up to the end of its "get_current_selection" comparison.
+ */
+function hostSite(k) {
+  const m = HOST_RES[k].exec(src.host);
+  if (k !== "H2") return m[0];
+  const cmp = `${m[1]}.request.type==="get_current_selection"`;
+  return src.host.slice(m.index, src.host.indexOf(cmp, m.index) + cmp.length);
+}
+
+test("T-N5/T-N6 host H1 renamed or doubled leaves file tabs out; H2 renamed or doubled (whole site): chat-media refuses naming it", { skip: noFx }, () => {
   const cases = { H1: ['"revealInExplorer"', '"revealInExplorex"'], H2: ['"get_current_selection"', '"get_current_selectiox"'] };
   for (const [k, [from, to]] of Object.entries(cases)) {
-    const whole = HOST_RES[k].exec(src.host)[0];
+    const whole = hostSite(k);
+    assert.ok(!whole.includes("*/"), `${k}: the site fits in a comment`);
     for (const host of [editOnce(src.host, whole, whole.replace(from, to)), src.host + "\n/*" + whole + "*/"]) {
+      if (k === "H1") {
+        const plan = runPlan(media, "host", { ...src, host });
+        assertDegraded(plan, "host", host, [["file tabs", "H1 "]]);
+        assert.deepEqual(plan.symbols, { request: plans.host.symbols.request }, "no H1 names without H1");
+        continue;
+      }
       const e = planError(media, "host", { ...src, host });
       assert.equal(e.name, "LayoutError");
       assert.ok(e.message.startsWith(k + " "), e.message);
@@ -1044,44 +1129,297 @@ test("chat-media refuses a pristine copy that already holds __cc names", { skip:
   assert.match(planError(media, "host", { ...src, host: src.host + "\nvar __ccX;" }).message, /already contains __cc/);
 });
 
-test("W4 on the link component: a wrong prop in the click or at the call site is refused", { skip: noFx }, (t) => {
+test("W4 on the link component: a wrong prop in the click or at the call site leaves md links out", { skip: noFx }, (t) => {
   const sig = /function ([\w$]+)\(\{href:([\w$]+),[^{}]*fileOpener:([\w$]+),[^{}]*\}\)\{/.exec(src.webview);
   const click = sig && new RegExp(`onClick:\\(([\\w$]+)\\)=>([\\w$]+)\\(\\1,${escRe(sig[2])},${escRe(sig[3])},`).exec(src.webview);
   const site = sig && new RegExp(`\\(${escRe(sig[1])},\\{href:[\\w$]+,(?:[^{}]*,)?fileOpener:[\\w$]+,`).exec(src.webview);
   if (!click || !site) return t.skip("no link component shape in this fixture");
   const swapped = click[0].replace(`,${sig[2]},${sig[3]},`, `,${sig[3]},${sig[2]},`);
-  const e1 = planError(media, "webview", { ...src, webview: editOnce(src.webview, click[0], swapped) });
-  assert.equal(e1.name, "LayoutError");
-  assert.match(e1.message, /^W4 link onClick:/);
   const moved = site[0].replace(/fileOpener:[\w$]+,$/, "fileOpener:zzQ,");
-  const e2 = planError(media, "webview", { ...src, webview: editOnce(src.webview, site[0], moved) });
-  assert.equal(e2.name, "LayoutError");
-  assert.match(e2.message, /^W4 link component call:/);
+  for (const [label, webview] of [["W4 link onClick:", editOnce(src.webview, click[0], swapped)], ["W4 link component call:", editOnce(src.webview, site[0], moved)]]) {
+    const plan = runPlan(media, "webview", { ...src, webview });
+    assertDegraded(plan, "webview", webview, [["md links", label]], label);
+    assert.equal(plan.symbols.link, undefined, label);
+    assert.deepEqual(textsWithout(plan), textsWithout(plans.webview, "CC-LINK"), `${label} the rest as built on the fixture`);
+  }
 });
 
-test("T-N10 chat-media derivations that no longer match name their regex", { skip: refOnly }, () => {
-  const cases = [
+test("T-N10 chat-media derivations that no longer match name their regex: a core one refuses, an optional one leaves its features out", { skip: refOnly }, () => {
+  // Core: the whole part is refused.
+  const core = [
     ["W1 code block component", "function Zy0({children:$}){", "function Zy0({childreX:$}){"],
     ["W1 pre: cross-check", "pre:({children:q})=>F(Zy0,{children:q})", "pre:({children:q})=>F(Zy0,{children:[q]})"],
     ["W2 markdown component signature", "context:J,isPartialText:Z}){let X=", "contexX:J,isPartialText:Z}){let X="],
-    ["W3 react-markdown call", "F(e71,{remarkPlugins:", "F(e71,{remarkPluginX:"],
-    ["W3 filter", "function e71($){", "function e71($,_){"],
-    ["W4 link onClick", "Jy0(V,q,J?.fileOpener)", "Jy0(V,q,J?.fileOpenex)"],
-    ["W4 link handler signature", "function Jy0($,J,Z){", "function Jy0($,J){"],
-    ["W5 markdown img", "img:({src:q,alt:U})=>{", "img:({src:q,alX:U})=>{"],
     ["jsxs", 'R("div",{className:uN.codeBlockWrapper', 'R("dXv",{className:uN.codeBlockWrapper'],
     ["hooks useRef/useEffect", "{let Y=e(null);o(()=>{function z(q){", "{let Y=e(void 0);o(()=>{function z(q){"],
     ["hooks useState/useCallback", "[Y,Q]=p(null),z=$0((", "[Y,Q]=p(void 0),z=$0(("],
     ["channel guard sendRequest", "sendRequest($,J,Z,X=", "sendRequest($,J,Z,X,Y="],
-    ["W7 markdown components", "components:{a:({href:q", "componentX:{a:({href:q"],
-    ["W7 copy button", 'F(gN,{getText:()=>J.current?.textContent??""', 'F(gN,{getText:()=>J.current?.innerText??""'],
   ];
   const at = src.webview.indexOf(ANCHORS.fileOpener);
-  const edits = cases.map(([label, from, to]) => [label, editOnce(src.webview, from, to)]);
+  const edits = core.map(([label, from, to]) => [label, editOnce(src.webview, from, to)]);
   edits.push(["channel guard", editRange(src.webview, at, at + 220, "this.comms.connection.value", "this.comms.connectioX.value")]);
   for (const [label, webview] of edits) {
     const e = planError(media, "webview", { ...src, webview });
     assert.equal(e.name, "LayoutError", label);
     assert.ok(e.message.startsWith(label + ":") || e.message.startsWith(label + " "), `${label} -> ${e.message}`);
   }
+  // Optional: the plan answers, without the features that stand on the derivation.
+  const all = (label) => [["md links", label], ["md images", label], ["quote copy", label]];
+  const optional = [
+    // W3 and W7 share the react-markdown call and its components key.
+    ["W3 react-markdown call", "F(e71,{remarkPlugins:", "F(e71,{remarkPluginX:", all("W3 react-markdown call:")],
+    ["W4 link onClick", "Jy0(V,q,J?.fileOpener)", "Jy0(V,q,J?.fileOpenex)", [["md links", "W4 link onClick:"]]],
+    ["W4 link handler signature", "function Jy0($,J,Z){", "function Jy0($,J){", [["md links", "W4 link handler signature:"]]],
+    ["W5 markdown img", "img:({src:q,alt:U})=>{", "img:({src:q,alX:U})=>{", [["md images", "W5 markdown img:"]]],
+    ["W7 markdown components", "components:{a:({href:q", "componentX:{a:({href:q", all("W7 markdown components:")],
+  ];
+  for (const [label, from, to, want] of optional) {
+    const webview = editOnce(src.webview, from, to);
+    assertDegraded(runPlan(media, "webview", { ...src, webview }), "webview", webview, want, label);
+  }
+  // Loosened on purpose (2.1.330): the filter's extra parameter, the copy button's getText body.
+  for (const [from, to] of [["function e71($){", "function e71($,_){"],
+    ['F(gN,{getText:()=>J.current?.textContent??""', 'F(gN,{getText:()=>J.current?.innerText??""']]) {
+    const plan = runPlan(media, "webview", { ...src, webview: editOnce(src.webview, from, to) });
+    assert.deepEqual([plan.degraded, plan.symbols], [[], plans.webview.symbols], to);
+  }
 });
+
+// ---- T-M8: an optional feature degrades, the rest of chat-media builds ---------------
+test("T-M8 helpersText: only urlFilter and copyButton may be missing; each becomes void 0", () => {
+  const text = helpersText({ ...NAMES, urlFilter: null, copyButton: null });
+  assert.ok(text.includes("urlFilter:void 0,") && text.includes("copy:void 0,css:__tCss}"));
+  assert.equal(/__CC_[A-Z]+__/.test(text), false);
+  vm.runInContext(text, vm.createContext({}));
+  for (const key of Object.keys(PLACEHOLDERS).filter((k) => !["urlFilter", "copyButton"].includes(k))) {
+    assert.throws(() => helpersText({ ...NAMES, [key]: null }), /helpersText: no name for/, key);
+  }
+  assert.throws(() => helpersText({ ...NAMES, copyButton: undefined }), /helpersText: no name for __CC_COPY__/, "undefined is not a missing name");
+});
+
+test("T-M8 an optional feature's site mangled leaves only that feature out; CC-HELP and the cards (CC-CODE) stay, the build parses", { skip: noFx }, () => {
+  const { symbols } = plans.webview;
+  const w = src.webview;
+  const help = plans.webview.edits[0].text;
+  const copyAt = w.indexOf(ANCHORS.code) + ANCHORS.code.length;
+  const mdimgAt = plans.webview.edits.find((e) => e.text.startsWith("/*CC-MDIMG*/")).at;
+  const imgAt = w.lastIndexOf("img:(", mdimgAt);
+  const cases = [
+    ["W7", swapIn(w, copyAt, copyAt + 600, ".copyButton", ".copyBtn"), [["quote copy", "W7 copy button:"]], ["CC-QUOTE"],
+      { ...symbols, copyButton: null }, help.replace(`copy:${symbols.copyButton},`, "copy:void 0,")],
+    ["W4", editOnce(w, `function ${symbols.link}(`, `function ${symbols.link}Q(`), [["md links", "W4 link handler signature:"]], ["CC-LINK"],
+      (({ link, ...rest }) => rest)(symbols), help],
+    ["W5", swapIn(w, imgAt, mdimgAt, "alt:", "alX:"), [["md images", "W5 markdown img:"]], ["CC-MDIMG"], symbols, help],
+    ["W3", editOnce(w, ANCHORS.urlTransform, rename(ANCHORS.urlTransform)), [["md links", "W3 anchor:"], ["md images", "W3 anchor:"]],
+      ["CC-URL", "CC-LINK", "CC-MDIMG"], (({ link, markdown, ...rest }) => ({ ...rest, urlFilter: null }))(symbols),
+      help.replace(`urlFilter:${symbols.urlFilter},`, "urlFilter:void 0,")],
+  ];
+  for (const [what, webview, want, gone, wantSymbols, wantHelp] of cases) {
+    assert.notEqual(webview, w, what);
+    const plan = runPlan(media, "webview", { ...src, webview });
+    const built = assertDegraded(plan, "webview", webview, want, what);
+    assert.ok(built.includes("/*CC-CODE*/__ccCodeBar("), `${what}: the code block cards stay`);
+    assert.deepEqual(plan.symbols, wantSymbols, what);
+    assert.equal(plan.edits[0].text, wantHelp, `${what}: the helper block`);
+    assert.deepEqual(textsWithout(plan, "CC-HELP"), textsWithout(plans.webview, "CC-HELP", ...gone), `${what}: the other inserts as on the fixture`);
+  }
+  // Host: H1 (CC-OPEN, file tabs) mangled leaves the five request handlers as they are.
+  const h1 = HOST_RES.H1.exec(src.host)[0];
+  const host = editOnce(src.host, h1, h1.replace('"revealInExplorer"', '"revealInExplorex"'));
+  const plan = runPlan(media, "host", { ...src, host });
+  const built = assertDegraded(plan, "host", host, [["file tabs", "H1 openFile folder branch:"]]);
+  assert.equal(plan.edits.length, 5);
+  assert.deepEqual(plan.symbols, { request: plans.host.symbols.request });
+  assert.deepEqual(textsWithout(plan), textsWithout(plans.host, "CC-OPEN"), "the handlers read no H1 name");
+  assert.deepEqual(nodeCheck(built), { status: 0, stderr: "" });
+});
+
+test("T-M8 a core site mangled is still a LayoutError: the whole part is refused", { skip: noFx }, () => {
+  const { symbols } = plans.webview;
+  const w = src.webview;
+  const codeAt = w.indexOf(ANCHORS.code);
+  const codeFn = w.lastIndexOf(`function ${symbols.codeBlock}(`, codeAt);
+  const cases = [
+    ["webview", "W1 code block component", swapIn(w, codeFn, codeAt, "children:", "childreX:")],
+    ["webview", "W2 markdown component signature", (() => {
+      const at = w.indexOf(`function ${symbols.markdownComponent}({`);
+      return swapIn(w, at, w.indexOf("})", at), `context:${symbols.context}`, `contexX:${symbols.context}`);
+    })()],
+    ["webview", ANCHORS.code, editOnce(w, ANCHORS.code, rename(ANCHORS.code))],
+    ["webview", ANCHORS.imageBlocked, editOnce(w, ANCHORS.imageBlocked, rename(ANCHORS.imageBlocked))],
+    ["host", "H2 processRequest", editOnce(src.host, '"get_current_selection"', '"get_current_selectiox"')],
+  ];
+  for (const [target, label, text] of cases) {
+    const e = planError(media, target, { ...src, [target]: text });
+    assert.equal(e.name, "LayoutError", label);
+    assert.ok(e.message.includes(label), `${label} -> ${e.message}`);
+  }
+});
+
+// ---- T-M9: loosened anchors tolerate harmless changes and still refuse wrong sites --
+/** The CC-HELP insert for `symbols` (the names of the helper block). */
+const helpFor = (symbols) => "/*CC-HELP*/" + helpersText(Object.fromEntries(Object.keys(PLACEHOLDERS).map((k) => [k, symbols[k]])));
+
+/** Hand-made webview variants of the fixture at every chat-media anchor (left out where the fixture lacks the shape). */
+function webviewVariants() {
+  const ID = "[\\w$]+";
+  const { symbols: s } = plans.webview;
+  const w = src.webview;
+  const codeAt = w.indexOf(ANCHORS.code), copyAt = codeAt + ANCHORS.code.length;
+  const codeFn = w.lastIndexOf(`function ${s.codeBlock}(`, codeAt);
+  const arrayClose = matchBracket(w, copyAt - 1);
+  // W7: the copy button's props, `{getText:<val>,className:<css>.copyButton}` on every fixture so far.
+  const open = copyAt + `${s.jsx}(${s.copyButton},`.length;
+  assert.equal(w.slice(copyAt, open + "{getText:".length), `${s.jsx}(${s.copyButton},{getText:`);
+  const close = matchBracket(w, open), tail = `,className:${s.css}.copyButton}`;
+  const props = w.slice(open, close + 1);
+  assert.ok(props.endsWith(tail), props);
+  const val = props.slice("{getText:".length, -tail.length);
+  const withProps = (p) => w.slice(0, open) + p + w.slice(close + 1);
+  // W1 pre:, the markdown img (W5), the link component (W4), the platform function (W3).
+  const pre = new RegExp(`pre:\\(\\{children:(${ID})\\}\\)=>${escRe(s.jsx)}\\(${escRe(s.codeBlock)},\\{children:\\1\\}\\)`).exec(w);
+  assert.ok(pre, "the pre: mapping of every fixture so far");
+  const mdimgAt = plans.webview.edits.find((e) => e.text.startsWith("/*CC-MDIMG*/")).at;
+  const imgAt = w.lastIndexOf("img:(", mdimgAt);
+  const imgText = w.slice(imgAt, mdimgAt);
+  const img = { src: /src:([\w$]+)/.exec(imgText)[1], alt: /alt:([\w$]+)/.exec(imgText)[1] };
+  const ref = /ref:([\w$]+)/.exec(w.slice(copyAt, arrayClose))[1];
+  const dm = /let\{remarkPlugins:([\w$]+),urlTransform:([\w$]+)\}=([\w$]+)\(([^()]*)\)/.exec(w);
+  const platAt = dm ? w.indexOf(`function ${dm[3]}(`) : -1;
+  const platEnd = dm ? w.indexOf("urlTransform:void 0}", platAt) + "urlTransform:void 0}".length + 1 : -1;
+  const filterAt = w.indexOf(`function ${s.urlFilter}(`);
+  const filterParam = new RegExp(`^function ${escRe(s.urlFilter)}\\((${ID})`).exec(w.slice(filterAt))[1];
+  const stock = /\.urlTransform\|\|([\w$]+)/.exec(w)[1];
+  const linkSig = new RegExp(`function ${escRe(s.link)}\\(([^)]*)\\)\\{`).exec(w);
+  const click = new RegExp(`onClick:\\((${ID})\\)=>${escRe(s.link)}\\(([^()]*)\\)`).exec(w);
+  const comp = /function ([\w$]+)\(\{href:[\w$]+,[^{}]*fileOpener:[\w$]+,[^{}]*\}\)\{/.exec(w);
+  const chunk = /\{source:([\w$]+),fileOpener:([\w$]+),/.exec(w);
+  const renameAll = (text, from, to) => text.replace(new RegExp(`(?<![\\w$.])${escRe(from)}(?![\\w$])`, "g"), () => to);
+  const mdimg = (a, b) => `/*CC-MDIMG*/{let __ccR=__ccImg(${a},${b});if(__ccR)return __ccR}`;
+  return {
+    // [label, webview, symbol overrides, CC-MDIMG text override]
+    match: [
+      ["W7 a longer getText body (a block with brackets in a string)", withProps(`{getText:()=>{let q="}{)(";for(let i=0;i<2;i++)q+=i;return(${val})()+q}${tail}`)],
+      ["W7 more props around className", withProps(`{getText:${val},title:"Copy",className:${s.css}.copyButton,size:"s"}`)],
+      ["W7 getText wrapped once (in useCallback)", withProps(`{getText:${s.useCallback}(${val},[])${tail}`)],
+      props.includes(".current?.textContent") && ["W7 getText reads innerText", swapIn(w, open, close, ".current?.textContent", ".current?.innerText")],
+      ["W7 copy component renamed", swapIn(w, copyAt, open, `(${s.copyButton},`, "(Qz9,"), { copyButton: "Qz9" }],
+      ["W1 pre: more props on both sides", editOnce(w, pre[0], `pre:({node:q8,children:${pre[1]},key:q9})=>${s.jsx}(${s.codeBlock},{node:q8,children:${pre[1]},key:"k"})`)],
+      ["W1 pre: its local renamed", editOnce(w, pre[0], `pre:({children:q7})=>${s.jsx}(${s.codeBlock},{children:q7})`)],
+      ["jsxs another prop before className", swapIn(w, codeFn, codeAt, `${s.jsxs}("div",{className:`, `${s.jsxs}("div",{role:"group",className:`)],
+      ["hooks useRef declared with another local", swapIn(w, codeFn, codeAt, `=${s.useRef}(null);`, `=${s.useRef}(null),q7=0;`)],
+      dm && ["W3 destructure reordered, another key, another argument", editOnce(w, dm[0], `let{urlTransform:${dm[2]},mathPlugins:q7,remarkPlugins:${dm[1]}}=${dm[3]}(${dm[4]},!0)`)],
+      dm && ["W3 platform function: another parameter, another key in each branch", (() => {
+        let t = w.slice(platAt, platEnd).replace(/^(function [\w$]+\([^)]*)\)/, "$1,q7)");
+        t = t.replace(`,urlTransform:${s.urlFilter}}`, () => `,rehypePlugins:[],urlTransform:${s.urlFilter}}`).replace(",urlTransform:void 0}", ",rehypePlugins:[],urlTransform:void 0}");
+        return w.slice(0, platAt) + t + w.slice(platEnd);
+      })()],
+      ["W3 platform filter: another parameter, another argument to the stock filter", (() => {
+        const t = swapIn(w, filterAt, filterAt + 300, `return ${stock}(${filterParam})`, `return ${stock}(${filterParam},q7)`);
+        return swapIn(t, filterAt, filterAt + 300, `function ${s.urlFilter}(${filterParam}`, `function ${s.urlFilter}(${filterParam},q7`);
+      })()],
+      ["W3 markdown function another parameter", w.replace(new RegExp(`function ${escRe(s.markdown)}\\((${ID})\\)\\{`), (m0, p) => `function ${s.markdown}(${p},q7){`)],
+      ["W4 handler another parameter", editOnce(w, linkSig[0], `function ${s.link}(${linkSig[1]},q7){`)],
+      ["W4 onClick another argument", editOnce(w, click[0], `onClick:(${click[1]})=>${s.link}(${click[2]},!0)`)],
+      comp && ["W4 link component call: another prop before href", editOnce(w, `(${comp[1]},{href:`, `(${comp[1]},{key:"k",href:`)],
+      chunk && ["W4 chunk props reordered", editOnce(w, chunk[0], `{fileOpener:${chunk[2]},source:${chunk[1]},`)],
+      ["W4 handler renamed", renameAll(w, s.link, `${s.link}Q`), { link: `${s.link}Q` }],
+      ["W5 img props reordered, another prop", swapIn(w, imgAt, mdimgAt, imgText, `img:({alt:${img.alt},title:q7,src:${img.src}})=>{`)],
+      ["W5 img locals renamed", swapIn(w, imgAt, mdimgAt, imgText, "img:({src:q1,alt:q2})=>{"), {}, mdimg("q1", "q2")],
+    ].filter(Boolean),
+    // [label, webview, degraded want]: optional features left out, nothing else.
+    reject: [
+      ["W7 copy button without className", withProps(`{getText:${val}}`), [["quote copy", "W7 copy button:"]]],
+      ["W7 copy button with another CSS module's class", withProps(`{getText:${val},className:Zz9.copyButton}`), [["quote copy", "W7 copy button:"]]],
+      ["W7 getText not the first prop", withProps(`{label:"x",getText:${val}${tail}`), [["quote copy", "W7 copy button:"]]],
+      ["W7 drawn by another function than the pre:'s jsx", swapIn(w, copyAt, open, `${s.jsx}(`, `Zq${s.jsx}(`), [["quote copy", "W7 copy button:"]]],
+      dm && ["W3 platform function doubled", `${w}\n/*${w.slice(platAt, platEnd)}*/`, [["md links", "W3 platform options:"], ["md images", "W3 platform options:"]]],
+      dm && ["W3 platform function's live branch without urlTransform", swapIn(w, platAt, platEnd, `urlTransform:${s.urlFilter}}`, `urlTransforn:${s.urlFilter}}`),
+        [["md links", "W3 platform options:"], ["md images", "W3 platform options:"]]],
+      ["W3 platform filter falls back on another value", swapIn(w, filterAt, filterAt + 300, `return ${stock}(${filterParam})`, `return ${stock}(q7)`),
+        [["md links", "W3 platform filter:"], ["md images", "W3 platform filter:"]]],
+      ["W4 handler doubled", `${w}\n/*${linkSig[0]}*/`, [["md links", "W4 link handler signature:"]]],
+      ["W4 onClick without the opener", editOnce(w, click[0], `onClick:(${click[1]})=>${s.link}(${click[2].split(",").slice(0, 2).join(",")})`), [["md links", "W4 link onClick:"]]],
+      ["W5 img without alt", swapIn(w, imgAt, mdimgAt, imgText, `img:({src:${img.src}})=>{`), [["md images", "W5 markdown img:"]]],
+    ].filter(Boolean),
+    // [label, webview]: core, the whole part refused.
+    core: [
+      ["W1 pre: cross-check", editOnce(w, pre[0], `pre:({children:${pre[1]}})=>${s.jsx}(${s.codeBlock},{children:zzQ})`)],
+      ["jsxs", swapIn(w, codeFn, codeAt, `${s.jsxs}("div",{`, `${s.jsxs}("section",{`)],
+      ["hooks useRef", swapIn(w, copyAt, arrayClose, `ref:${ref}`, "ref:zzQ")],
+    ],
+  };
+}
+
+test("T-M9 must still match: harmless changes at each chat-media webview anchor give the same names and no degraded feature", { skip: noFx }, () => {
+  const { match } = webviewVariants();
+  assert.ok(match.length >= 18, `${match.length} variants`);
+  const base = plans.webview;
+  for (const [label, webview, over = {}, mdimg] of match) {
+    assert.notEqual(webview, src.webview, label);
+    const plan = runPlan(media, "webview", { ...src, webview });
+    assert.deepEqual(plan.degraded, [], `${label}: ${JSON.stringify(plan.degraded)}`);
+    const symbols = { ...base.symbols, ...over };
+    assert.deepEqual(plan.symbols, symbols, label);
+    assert.equal(plan.edits[0].text, helpFor(symbols), `${label}: the helper block`);
+    const want = textsWithout(base, "CC-HELP").map((t) => (mdimg && t.startsWith("/*CC-MDIMG*/") ? mdimg : t));
+    assert.deepEqual(textsWithout(plan, "CC-HELP"), want, `${label}: the inserts`);
+  }
+});
+
+test("T-M9 must reject: a wrong site leaves its optional feature out, a wrong core site refuses the part", { skip: noFx }, () => {
+  const { reject, core } = webviewVariants();
+  for (const [label, webview, want] of reject) {
+    assert.notEqual(webview, src.webview, label);
+    assertDegraded(runPlan(media, "webview", { ...src, webview }), "webview", webview, want, label);
+  }
+  for (const [label, webview] of core) {
+    const e = planError(media, "webview", { ...src, webview });
+    assert.equal(e.name, "LayoutError", label);
+    assert.ok(e.message.startsWith(label + ":"), `${label} -> ${e.message}`);
+  }
+});
+
+test("T-M9 host H2: another branch before get_current_selection, or that comparison first (up to 2.1.327), still matches; out of reach or a third parameter refuses", { skip: noFx }, () => {
+  const { request } = plans.host.symbols;
+  const m = HOST_RES.H2.exec(src.host);
+  const at = m.index + m[0].length;
+  const insert = (text) => src.host.slice(0, at) + text + src.host.slice(at);
+  for (const [label, host] of [
+    ["another branch first", insert(`if(${request}.request.type==="cc_ping")return{type:"cc_pong"};`)],
+    ["get_current_selection first", insert(`if(${request}.request.type==="get_current_selection")return{type:"get_current_selection_response"};`)],
+  ]) {
+    const plan = runPlan(media, "host", { ...src, host });
+    assert.deepEqual([plan.degraded, plan.symbols], [[], plans.host.symbols], label);
+    assert.deepEqual(textsWithout(plan), textsWithout(plans.host), label);
+    assert.equal(plan.edits[0].at, at, `${label}: the handlers at the start of the body`);
+  }
+  const cmp = src.host.indexOf(`${request}.request.type==="get_current_selection"`, at);
+  for (const [label, host] of [
+    ["the comparison beyond 2000 chars", insert(";".repeat(2001 - (cmp - at)))],
+    // By offset: the other processRequest has the same signature text.
+    ["a third parameter", src.host.slice(0, m.index) + m[0].replace(/\)\{$/, ",q7){") + src.host.slice(at)],
+  ]) {
+    const e = planError(media, "host", { ...src, host });
+    assert.equal(e.name, "LayoutError", label);
+    assert.ok(e.message.startsWith("H2 processRequest:"), `${label} -> ${e.message}`);
+  }
+});
+
+// ---- T-M10: regression oracle on every stored fixture --------------------------------
+// The loosened anchors must not cost an old version a feature: each sibling plans complete.
+for (const version of ["2.1.287", "2.1.289", "2.1.296", "2.1.301", "2.1.304", "2.1.319", "2.1.326", "2.1.327", "2.1.330"]) {
+  const sibling = fx ? loadSibling(version) : { fx: null, skip: noFx };
+  test(`T-M10 chat-media on ${version} (next to CCP_FIXTURES): both targets plan every feature (degraded []), the builds parse`, { skip: sibling.skip }, () => {
+    const f = sibling.fx;
+    const s = { webview: f.read("index.js.orig"), host: f.read("extension.js"), version: f.version };
+    for (const target of ["webview", "host"]) {
+      const plan = runPlan(media, target, s);
+      assert.deepEqual(plan.degraded, [], `${version} ${target}: ${JSON.stringify(plan.degraded)}`);
+      assert.deepEqual(contractProblems("chat-media", target, s[target], plan), [], `${version} ${target}`);
+      const built = build(s[target], plan.edits);
+      assert.deepEqual(markerCounts(built), MARKERS["chat-media"][target], `${version} ${target}`);
+      (target === "host" ? parseHost : parseWebview)(built);
+    }
+  });
+}
