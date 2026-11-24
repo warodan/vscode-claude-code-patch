@@ -864,3 +864,13 @@ test("T-E28 parse failure: the one part that breaks it is UNSAFE and the rest wr
     });
   }
 });
+
+test("T-E 2.1.331 webview as an ES module: import.meta parses through node --check, a broken module and a broken script are still refused", async () => {
+  const { parseError } = await import("../claude_code_patch.mjs");
+  const mod = 'let a=new URL("x.js",import.meta.url).href;function f(){return a}';
+  assert.equal(parseError("webview", mod), null);
+  assert.match(parseError("webview", mod + "f(;"), /SyntaxError/);
+  assert.match(parseError("webview", mod + "with(a){}"), /SyntaxError/, "module code is strict");
+  assert.equal(parseError("webview", "var a=1;function f(){return a}"), null, "a script bundle still passes");
+  assert.match(parseError("webview", "var a=1;f(;"), /SyntaxError/);
+});

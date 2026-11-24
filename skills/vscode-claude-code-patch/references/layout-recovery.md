@@ -187,7 +187,7 @@ literal probe (`... "$W" '<anchor>' 900 1500`): `children:[X(`,
 anchor followed by `,`, and `X("div",{className:Y.spacer}),` must all be there.
 For the buttons (a send button needs the `/compact` handler, command and send
 buttons the busy signal): the literal probe on `("/compact",[])` (it sits inside the
-handler `let A=()=>{B("/compact",[])}`, which must start within 200 chars before
+handler `let A=()=>{...;B("/compact",[])}`, which must start within 600 chars before
 it, and `onCompact:A` must appear within 1500 chars after the panel's call
 site), and `session:` in the panel signature with `<session>.busy.value` in its
 body.
@@ -218,7 +218,7 @@ five literals (`ANCHORS` in `parts/chat-media.mjs`), each exactly once:
 
 | literal | what it marks |
 | --- | --- |
-| `.codeBlockWrapper,children:[` | the code block wrapper (W1 helper block before its component, W6 card after `<pre>`, `jsxs`) |
+| `.codeBlockWrapper,` | the code block wrapper, `children:[` after it (other props may come between) (W1 helper block before its component, W6 card after `<pre>`, `jsxs`) |
 | `` title:`Image blocked: ${ `` | the markdown component `H$` (W2), which W3-W5 are measured from |
 | `.urlTransform\|\|` (in the file: two plain bars) | react-markdown's default URL filter (W3) |
 | `"Copy Link"` | the window of the `useRef`/`useEffect` names |

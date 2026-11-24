@@ -12,6 +12,7 @@ import crypto from "node:crypto";
 import { loadFixtures, loadSibling, skipWithoutFixtures, skipWithoutV1 } from "./lib/fixtures.mjs";
 import { withSandbox as sandbox } from "./lib/sandbox.mjs";
 import { sysMsg } from "./lib/ensure.mjs";
+import { parseWebview } from "./lib/b-harness.mjs";
 import { readToolbar, matchBracket } from "../lib/layout.mjs";
 
 const fx = loadFixtures();
@@ -74,8 +75,7 @@ function assertCounts(text, target, owners, f = fx) {
 /** The engine's parse checks; throws SyntaxError when a target does not parse. */
 function parse(target, text) {
   if (target === "webview") {
-    new vm.Script(text, { filename: "index.js" });
-    new vm.Script(`"use strict";${text}`, { filename: "index.js (strict)" });
+    parseWebview(text);
   } else {
     new vm.Script(`(function (exports, require, module, __filename, __dirname) {${text}\n})`, { filename: "extension.js" });
   }
@@ -287,7 +287,7 @@ test("T-J6 engine statuses when one part's anchor breaks: UNSAFE only at that pa
 test("T-J11 the W7 copy button moved: chat-media built without quote copy (DEGRADED), the cards and the other parts built; " +
   "--ensure, --verify, the build and --status say so, exit 1",
   { skip: NO_FX, timeout: LONG }, async () => {
-    const at = PRISTINE.webview.indexOf(".codeBlockWrapper,children:[");
+    const at = PRISTINE.webview.indexOf(".codeBlockWrapper,");
     const seg = PRISTINE.webview.slice(at, at + 600);
     assert.equal(seg.split(".copyButton}").length - 1, 1, "fixture: the copy button's class right after the code block anchor");
     const webview = PRISTINE.webview.slice(0, at) + seg.replace(".copyButton}", ".copyBtn}") + PRISTINE.webview.slice(at + 600);

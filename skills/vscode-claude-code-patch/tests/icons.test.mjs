@@ -257,3 +257,19 @@ test("T-N10 chat-icons derivations that no longer match name their regex", { ski
   assert.equal(e.name, "LayoutError");
   assert.match(e.message, /^session: /);
 });
+
+test("T-I 2.1.331 /compact handler: a guarded body ending with S(\"/compact\",[]) gives the same names; a call nested deeper is refused", { skip: noFx }, () => {
+  const { send, compact } = plan.symbols;
+  const at = src.webview.indexOf(COMPACT);
+  const start = src.webview.lastIndexOf(`let ${compact}=()=>{`, at);
+  const end = at + COMPACT.length + 1;
+  assert.equal(src.webview[end - 1], "}");
+  const withBody = (body) => src.webview.slice(0, start) + `let ${compact}=()=>{${body}}` + src.webview.slice(end);
+  const guarded = `let Y=q([1]);if(s.status.value==="compacting"||Y.some((v)=>/^\\/compact(\\s|$)/.test(v)))return;${send}${COMPACT}`;
+  for (const body of [`${send}${COMPACT}`, guarded]) {
+    const p = planWith(TWO, "en", withBody(body));
+    assert.deepEqual([p.symbols.send, p.symbols.compact], [send, compact], body);
+  }
+  const e = errorWith(TWO, withBody(`if(x){${send}${COMPACT}}`));
+  assert.match(e.message, /^let \.\.\.\("\/compact",\[\]\) handler: /);
+});

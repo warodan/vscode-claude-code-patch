@@ -184,7 +184,7 @@ leaves md links and md images out instead of refusing the part.
 
 | # | insert | anchor, derivation (window) | where | 2.1.280 |
 | --- | --- | --- | --- | --- |
-| W1 | `/*CC-HELP*/` + the helper block | `.codeBlockWrapper,children:[`; the code block component = last `function (ID)\(<props children>\)\{` within 400 before it; cross-check `pre:\(<props children>\)=>(ID)\(<code>,\{(?:[^{}]*,)?children:(ID)[,}]` within 2500 after the markdown component's body, group 3 equal to group 1 (other props of the element may come before `children:`) | before `function Zy0(`, top level | @3683376 |
+| W1 | `/*CC-HELP*/` + the helper block | `.codeBlockWrapper,`, then `children:[` after props without brackets (`...void 0,` from 2.1.331; `codeChildrenEnd`); the code block component = last `function (ID)\(<props children>\)\{` within 400 before it; cross-check `pre:\(<props children>\)=>(ID)\(<code>,\{(?:[^{}]*,)?children:(ID)[,}]` within 2500 after the markdown component's body, group 3 equal to group 1 (other props of the element may come before `children:`) | before `function Zy0(`, top level | @3683376 |
 | W2 | `/*CC-CTX*/if(J)globalThis.__ccCtx=J;` | `` title:`Image blocked: ${ ``; the markdown component `H$` = last `function (ID)\(<props content, context>\)\{` within 3000 before it | start of `H$`'s body | @3682283 |
 | W3 | `/*CC-URL*/urlTransform:__ccUrl,` | react-markdown's call and the stock URL filter: see the block below the table | before `remarkPlugins:`; from 2.1.296 right after the spread `...F(a,b),`; from 2.1.301 right after the call's own `urlTransform:U,`; either way our key wins | @3682462 |
 | W4 | `/*CC-LINK*/if(__ccLink($,J,Z))return;` | first `onClick:\((ID)\)=>(ID)\(\1,(ID),(<ctx>\?\.fileOpener|ID)(?:,[^()]*)?\)` within 1800 after `H$`'s body (from 2.1.282 the third argument is the chunk memo component's prop, checked against `\{(?=(?:[^{}]*,)?source:ID[,}])(?:[^{}]*,)?fileOpener:<it>[,}]` (both props, any order) between the body and the click; from 2.1.296 the call and the handler take further arguments, the platform first; from 2.1.319 the click stands in a link component of its own within 900 before `H$`, signature with `href:` and `fileOpener:`: the call must pass those two props, and the chunk component must draw it, `\(<link>,\{(?=(?:[^{}]*,)?href:)(?:[^{}]*,)?fileOpener:(ID)[,}]` within 2500 after the body with its own `fileOpener` prop, `W4 link component call`); `function <handler>\((ID),(ID),(ID)(?:,[^)]*)?\)\{` exactly once | start of the link handler `Jy0` | @3683252 |
@@ -199,7 +199,9 @@ component, and a new prop does not break W1, W2 or W5. `$`, `J`, `Z`, `q`, `U` i
 of 2.1.280. W3 holds a `|`, so it stands here verbatim. The first line finds the
 react-markdown call (first match within 2400 chars after `H$`'s body); the second
 must match exactly once, with `<md>` = the call's group 2, and its group 2 is the
-stock filter; its tail `.urlTransform||` is the anchor:
+stock filter; its tail `.urlTransform||` is the anchor. From 2.1.331 `<md>` only
+hands its props on as the last argument of a helper (`return H(...,e)}`), and the
+same regex then runs on `function H\((ID),(ID)\)` with the second parameter:
 
 ```
 (?<![.\w$])(ID)\((ID),\{(?:(remarkPlugins:)|\.\.\.(ID)\([^()]*\),)
@@ -270,7 +272,7 @@ stay. Host H1/H2 are in the next section.
 | W2 markdown component | name `H$`, body start, `context` local | `function X({...content:,context:...})` in any prop order, within 3000 before the image-blocked anchor |
 | W1 code block component | name, `children` local (W6) | `function X({...children:...})` within 400 before the W1 anchor |
 | W1 `pre:` cross-check | `jsx` (group 2) | `pre:` handing its own children to the code block, any props before `children:` |
-| css module | the CSS object | `X.codeBlockWrapper,children:[` within 64 |
+| css module | the CSS object | `X.codeBlockWrapper,` within 64 |
 | jsxs | the name | `X("div",{...className:<css>.codeBlockWrapper` within 200 before the anchor, any props first |
 | hooks useRef | group 2 | `let t=V(null)` (`;` or `,`) within 200 after the code block's `{`, and `ref:t` before W6's `]` |
 | hooks useRef/useEffect | group 3 | `let a=V(null);E(()=>{` within 900 before `"Copy Link"`, `V` equal to the useRef above |
@@ -308,6 +310,10 @@ three anchors at once: W7 (the copy button's `getText` became a block), H2 (a
 chat-files' F-manager (a comma expression). The hardening after it made the
 optional features degrade instead of refusing the part, and cut every anchor down
 to what its insert uses (What each derivation uses, above).
+2.1.331: the webview became an ES module (`import.meta`; the engine parses it with
+`node --check` on a temp `.mjs`), the code block wrapper got `...void 0,` before
+`children:[`, the `/compact` handler a guard, and react-markdown hands its props to a
+helper that reads `urlTransform` (W3 filter).
 
 **The helper block** (`assets/webview-helpers.js`, inserted by W1): only function
 declarations at the top level, nothing runs at load; full-line `//` comments and
@@ -317,7 +323,7 @@ blank lines are dropped on insertion. Bundle names reach it only through
 | placeholder | derivation | 2.1.280 |
 | --- | --- | --- |
 | `__CC_JSX__` | `jsx` of the W1 `pre:` cross-check | `F` |
-| `__CC_JSXS__` | `(?<![.\w$])(ID)\("div",\{(?:[^{}]*,)?className:<css>\.codeBlockWrapper` within 200 before the W1 anchor; `<css>` from `(?<![.\w$])(ID)\.codeBlockWrapper,children:\[` within 64 | `R` |
+| `__CC_JSXS__` | `(?<![.\w$])(ID)\("div",\{(?:[^{}]*,)?className:<css>\.codeBlockWrapper` within 200 before the W1 anchor; `<css>` from `(?<![.\w$])(ID)\.codeBlockWrapper,` within 64 | `R` |
 | `__CC_USEREF__` | the code block's own ref: `let (ID)=(ID)\(null\)[;,]` within 200 after the code block component's `{`, group 2; the code block must pass `ref:<group 1>` before W6's `]` (`hooks useRef`) | `e` |
 | `__CC_USEEFFECT__` | `let (ID)=(ID)\(null\);(ID)\(\(\)=>\{` within 900 before `"Copy Link"`, group 3; its group 2 must be `__CC_USEREF__` (`hooks useRef/useEffect`: a cross-check that the two hooks are the same bundle's) | `o` |
 | `__CC_USESTATE__`, `__CC_USECALLBACK__` | `\[(ID),(ID)\]=(ID)\(null\),(ID)=(ID)\(\(` within 800 after `H$`'s body, groups 3 and 5 | `p`, `$0` |
@@ -466,7 +472,7 @@ buttons, every point comes from the panel's `Layout`; `toolbar === null` is a
 | # | insert | where | when | derivation |
 | --- | --- | --- | --- | --- |
 | I1 | `,onSendText:__ccSendText/*CC-SEND*/` | `signatureEnd` (@5151926) | a send button exists | - |
-| I2 | `onSendText:(__ccT)=>Z(__ccT,[]),/*CC-SEND*/` | `callPropsAt` (@5198124) | a send button exists | anchor `("/compact",[])` exactly once; `let (ID)=\(\)=>\{(ID)\("\/compact",\[\]\)\}` within 200 before it; `Z` = group 2; guard: `onCompact:<group 1>` within 1500 after the call site |
+| I2 | `onSendText:(__ccT)=>Z(__ccT,[]),/*CC-SEND*/` | `callPropsAt` (@5198124) | a send button exists | anchor `("/compact",[])` exactly once; the nearest `let (ID)=\(\)=>\{` within 600 before it, whose body (`matchBracket`) ends with the statement `Z("/compact",[])}` (from 2.1.331 after a guard: `if(...)return;Z(...)`); guard: `onCompact:<group 1>` within 1500 after the call site |
 | I3.. | `/*CC-ICON:<id>*/` + one button per configured button, in list order | `afterSlashAt` (@5155012), after the ring | always, with buttons | busy guard below |
 
 - Busy guard, when a command or send button exists: `session:(ID)` from the panel signature, and `<session>.busy.value` inside the panel's body. Without the busy signal there are no buttons at all: a button that sends mid-turn and cannot be greyed out while Claude works is worse than none. Insert buttons only edit the draft, so they need neither the signal nor `CC-SEND`.

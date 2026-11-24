@@ -113,8 +113,16 @@ export function sha1(text) {
   return createHash("sha1").update(text, "utf8").digest("hex");
 }
 
-/** The engine's parse checks: webview plain and strict, host in the CJS wrapper. */
+/**
+ * The engine's parse checks: webview plain and strict (an ES module, as from
+ * 2.1.331, through `node --check` on a .mjs), host in the CJS wrapper.
+ */
 export function parseWebview(text) {
+  if (/\bimport\.meta\b/.test(text)) {
+    const r = nodeCheck(text, "webview.mjs");
+    if (r.status !== 0) throw new SyntaxError((/^\w*Error: (.*)$/m.exec(r.stderr) || [, r.stderr])[1]);
+    return;
+  }
   new vm.Script(text, { filename: "webview.js" });
   new vm.Script('"use strict";' + text, { filename: "webview.strict.js" });
 }
@@ -133,7 +141,7 @@ export function nodeCheck(text, name = "extension.js") {
   try {
     const file = path.join(dir, name);
     fs.writeFileSync(file, text);
-    const r = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, ["--check", file], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     return { status: r.status, stderr: String(r.stderr || "") };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -30,6 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** The parts and their order: order of loading, of text at one point, of the config. */
@@ -585,8 +586,28 @@ function readTargets(inst, ledger) {
   return T;
 }
 
+/**
+ * Parse check of an ES module: `node --check` on a temp .mjs (vm.SourceTextModule
+ * needs a flag). Module code is strict. The error line or null.
+ */
+function moduleParseError(src) {
+  const file = path.join(os.tmpdir(), `ccp-parse-${process.pid}-${crypto.randomBytes(6).toString("hex")}.mjs`);
+  try {
+    fs.writeFileSync(file, src);
+    const r = spawnSync(process.execPath, ["--check", file], { encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+    if (r.error) return firstLine(r.error);
+    if (r.status === 0) return null;
+    const m = /^\w*Error: .*$/m.exec(r.stderr || "");
+    return m ? m[0] : `node --check exited ${r.status}`;
+  } finally {
+    try { fs.unlinkSync(file); } catch {}
+  }
+}
+
 /** Parse check of a built target; the error line or null. */
-function parseError(target, src) {
+export function parseError(target, src) {
+  // From 2.1.331 the webview is an ES module (its HTML loads it with type="module").
+  if (target === "webview" && /\bimport\.meta\b/.test(src)) return moduleParseError(src);
   try {
     if (target === "host") {
       new vm.Script(`(function (exports, require, module, __filename, __dirname) {${src}\n})`, { filename: "ccp-host.js" });

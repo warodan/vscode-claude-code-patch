@@ -216,11 +216,20 @@ export default {
     const edits = [];
     const symbols = { jsx: tb.jsx, css: tb.styles, session: tb.session };
     if (buttons.some((b) => b.action.type === "send")) {
-      // The panel's own send function, from its /compact handler.
+      // The panel's own send function, from its /compact handler. From 2.1.331 the
+      // call ends a guarded body (`let X=()=>{...if(...)return;S("/compact",[])}`).
       const compactAt = ctx.once(COMPACT_ANCHOR);
-      const compactRe = new RegExp(`let (${ID})=\\(\\)=>\\{(${ID})\\("\\/compact",\\[\\]\\)\\}`);
-      // Any match contains ("/compact",[]), which occurs exactly once: it is the anchor.
-      const cm = derive(ctx, 'let ...("/compact",[]) handler', () => ctx.lastBefore(compactRe, compactAt, 200));
+      // The nearest handler start before the anchor; the call must be the last
+      // statement of that handler's own body: S("/compact",[]) right before its `}`.
+      const cm = derive(ctx, 'let ...("/compact",[]) handler', () => {
+        const m = ctx.lastBefore(new RegExp(`let (${ID})=\\(\\)=>\\{`), compactAt, 600);
+        const open = m.index + m[0].length - 1, close = compactAt + COMPACT_ANCHOR.length;
+        const call = new RegExp(`[{;}](${ID})$`).exec(src.slice(open, compactAt));
+        if (!call || src[close] !== "}" || ctx.matchBracket(open) !== close) {
+          throw new E(`the body of ${m[1]} does not end with a statement S${COMPACT_ANCHOR}`);
+        }
+        return [m[0], m[1], call[1]];
+      });
       // The send function is in scope at the call site only if the handler is passed there.
       const onCompactRe = new RegExp(`onCompact:${ctx.escapeRe(cm[1])}(?![\\w$])`);
       derive(ctx, "onCompact guard", () => ctx.firstAfter(onCompactRe, tb.callPropsAt, 1500));

@@ -35,14 +35,29 @@ export const LANGUAGES = Object.freeze(["en", "ru"]);
 /** Placeholder of the label tables, replaced by the language at build time. */
 export const LANG_PLACEHOLDER = "__CC_LANG__";
 
-/** The five webview anchors of chat-media. */
+/**
+ * The five webview anchors of chat-media. The code block wrapper's `children:[`
+ * follows its anchor, with other props between them from 2.1.331 (`...void 0,`):
+ * codeChildrenEnd() finds it.
+ */
 export const ANCHORS = Object.freeze({
-  code: ".codeBlockWrapper,children:[",
+  code: ".codeBlockWrapper,",
   imageBlocked: "title:`Image blocked: ${",
   urlTransform: ".urlTransform||",
   copyLink: '"Copy Link"',
   fileOpener: "fileOpener={open:",
 });
+
+/**
+ * Offset right after the `[` of the code block wrapper's `children:[`, given the
+ * offset of ANCHORS.code; -1 without one. Props without brackets may stand
+ * between the anchor and `children:[` (a spread `...void 0,` in 2.1.331).
+ */
+export function codeChildrenEnd(src, at) {
+  const re = /(?:[^{}()[\]]{0,200}?,)?children:\[/y;
+  re.lastIndex = at + ANCHORS.code.length;
+  return re.exec(src) ? re.lastIndex : -1;
+}
 
 /**
  * Host derivations; each must match exactly once. From 2.1.284 the uri line of H1
@@ -240,10 +255,11 @@ function planWebview(src, ctx) {
   const pre = derive(ctx, "W1 pre: cross-check", () => ctx.firstAfter(new RegExp(
     `pre:\\(${props("children")}\\)=>(${ID})\\(${esc(code[1])},\\{(?:[^{}]*,)?children:(${ID})[,}]`), hBody, 2500));
   if (pre[3] !== pre[1]) throw new E(`W1 pre: cross-check: ${code[1]} gets children:${pre[3]}, not the pre: element's ${pre[1]}`);
-  const arrayClose = derive(ctx, "W6 code block children", () =>
-    ctx.matchBracket(at.code + ANCHORS.code.length - 1));
+  const codeEnd = codeChildrenEnd(src, at.code);
+  if (codeEnd < 0) throw new E(`W6 code block children: no children:[ among the props after '${ANCHORS.code}'`);
+  const arrayClose = derive(ctx, "W6 code block children", () => ctx.matchBracket(codeEnd - 1));
   const css = derive(ctx, "jsxs css module", () => ctx.lastBefore(new RegExp(
-    `(?<![.\\w$])(${ID})\\.codeBlockWrapper,children:\\[`), at.code, 64));
+    `(?<![.\\w$])(${ID})\\.codeBlockWrapper,`), at.code, 64));
   const jsxs = derive(ctx, "jsxs", () => ctx.lastBefore(new RegExp(
     `(?<![.\\w$])(${ID})\\("div",\\{(?:[^{}]*,)?className:${esc(css[1])}\\.codeBlockWrapper`), at.code, 200));
   // useRef: the code block's own ref (`let t=V(null);... ref:t`), between its body and the anchor.
@@ -301,8 +317,16 @@ function planWebview(src, ctx) {
       throw new E("W3 own urlTransform: the call spells urlTransform: after our insert point, not as its last key before components:");
     }
     // Its `.urlTransform||` is the anchor itself: that string occurs exactly once.
-    const filter = only(ctx, src, "W3 filter", new RegExp(
-      `function ${esc(md[2])}\\((${ID})[^)]*\\)\\{[\\s\\S]{0,600}?\\1\\.urlTransform\\|\\|(${ID})`));
+    // From 2.1.331 the call's function hands its props on as the last argument of a
+    // helper (`function Yy(e){...return R_e(...,e)}`), which reads `t.urlTransform||`.
+    const direct = new RegExp(`function ${esc(md[2])}\\((${ID})[^)]*\\)\\{[\\s\\S]{0,600}?\\1\\.urlTransform\\|\\|(${ID})`);
+    let filter;
+    if (ctx.count(direct) === 0) {
+      const hand = only(ctx, src, "W3 filter", new RegExp(
+        `function ${esc(md[2])}\\((${ID})[^)]*\\)\\{[^{}]{0,300}?return (${ID})\\([^{};]*,\\1\\)\\}`));
+      filter = only(ctx, src, "W3 filter", new RegExp(
+        `function ${esc(hand[2])}\\(${ID},(${ID})\\)\\{[\\s\\S]{0,600}?\\1\\.urlTransform\\|\\|(${ID})`));
+    } else filter = only(ctx, src, "W3 filter", direct);
     // From 2.1.296 the platform function gives live Windows links a filter of its
     // own: it keeps drive-path hrefs and otherwise falls back to the stock one.
     // Ours replaces it, so ours falls back to it.
@@ -376,7 +400,7 @@ function planWebview(src, ctx) {
       const close = derive(ctx, "W7 components memo", () => ctx.matchBracket(quoteAt - 1));
       if (!/img:\(/.test(src.slice(quoteAt, close))) throw new E(`W7 components memo: ${comps[1]} holds no img: component`);
     }
-    const copyFrom = at.code + ANCHORS.code.length;
+    const copyFrom = codeEnd;
     const copy = derive(ctx, "W7 copy button", () => ctx.firstAfter(new RegExp(
       `(?<![.\\w$])${esc(pre[2])}\\((${ID}),\\{getText:`), copyFrom, 0));
     const props_ = copy.index + copy[0].length - "{getText:".length;

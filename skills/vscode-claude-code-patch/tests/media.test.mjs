@@ -13,7 +13,7 @@ import {
   loadPart, runPlan, planError, contractProblems, markerCounts, MARKERS, build, unbuild, sha1,
   parseWebview, parseHost, nodeCheck, editOnce, editRange, definitionOf, toolbarOf,
 } from "./lib/b-harness.mjs";
-import { ANCHORS, HOST_RES, PLACEHOLDERS, LANGUAGES, LANG_PLACEHOLDER, FEATURES, helpersText } from "../parts/chat-media.mjs";
+import { ANCHORS, codeChildrenEnd, HOST_RES, PLACEHOLDERS, LANGUAGES, LANG_PLACEHOLDER, FEATURES, helpersText } from "../parts/chat-media.mjs";
 import { hostSnippets, H2_ORDER } from "../assets/host-snippets.mjs";
 import { matchBracket, makeCtx, escapeRe as escRe } from "../lib/layout.mjs";
 
@@ -180,7 +180,7 @@ test("T-M1 names and offsets equal the 2.1.280 reference tables; W2-W6 texts byt
     [3682493, "/*CC-QUOTE*/blockquote:__ccQuote,"],
   ]);
   assert.deepEqual(w.symbols, { ...names, markdownComponent: "H$", context: "J", markdown: "e71", link: "Jy0", codeBlock: "Zy0" });
-  assert.equal(src.webview.indexOf(ANCHORS.code) + ANCHORS.code.length - 1, 3683472);
+  assert.equal(codeChildrenEnd(src.webview, src.webview.indexOf(ANCHORS.code)) - 1, 3683472);
   assert.equal(matchBracket(src.webview, 3683472), 3683571);
   const s = hostSnippets({ req: "$", uri: "W", path: "z" });
   assert.deepEqual(plans.host.edits.map((e) => [e.at, e.text]),
@@ -846,7 +846,7 @@ test("T-M7 W7 plan: one key in the components map of the react-markdown call, th
     assert.equal(src.webview.slice(q[0].at - "components:{".length, q[0].at), "components:{");
     assert.ok(call > 0 && q[0].at > call && q[0].at - call < 200, "inside the react-markdown call");
   }
-  const copyAt = src.webview.indexOf(ANCHORS.code) + ANCHORS.code.length;
+  const copyAt = codeChildrenEnd(src.webview, src.webview.indexOf(ANCHORS.code));
   assert.ok(src.webview.startsWith(`${symbols.jsx}(${symbols.copyButton},{getText:`, copyAt), symbols.copyButton);
   assert.ok(src.webview.includes(`className:${symbols.css}.copyButton}`, copyAt), symbols.css);
   const help = edits.find((e) => e.text.startsWith("/*CC-HELP*/")).text;
@@ -856,7 +856,7 @@ test("T-M7 W7 plan: one key in the components map of the react-markdown call, th
 
 test("T-M7 W7 leaves quote copy out when its components map or copy button moved; the cards stay", { skip: noFx }, () => {
   const { symbols } = plans.webview;
-  const copyAt = src.webview.indexOf(ANCHORS.code) + ANCHORS.code.length;
+  const copyAt = codeChildrenEnd(src.webview, src.webview.indexOf(ANCHORS.code));
   const urlAt = plans.webview.edits.find((e) => e.text.startsWith("/*CC-URL*/")).at;
   const call = src.webview.lastIndexOf(`${symbols.markdown},{`, urlAt);
   const comps = src.webview.indexOf("components:", call);
@@ -1201,7 +1201,7 @@ test("T-M8 an optional feature's site mangled leaves only that feature out; CC-H
   const { symbols } = plans.webview;
   const w = src.webview;
   const help = plans.webview.edits[0].text;
-  const copyAt = w.indexOf(ANCHORS.code) + ANCHORS.code.length;
+  const copyAt = codeChildrenEnd(w, w.indexOf(ANCHORS.code));
   const mdimgAt = plans.webview.edits.find((e) => e.text.startsWith("/*CC-MDIMG*/")).at;
   const imgAt = w.lastIndexOf("img:(", mdimgAt);
   const cases = [
@@ -1265,7 +1265,7 @@ function webviewVariants() {
   const ID = "[\\w$]+";
   const { symbols: s } = plans.webview;
   const w = src.webview;
-  const codeAt = w.indexOf(ANCHORS.code), copyAt = codeAt + ANCHORS.code.length;
+  const codeAt = w.indexOf(ANCHORS.code), copyAt = codeChildrenEnd(w, codeAt);
   const codeFn = w.lastIndexOf(`function ${s.codeBlock}(`, codeAt);
   const arrayClose = matchBracket(w, copyAt - 1);
   // W7: the copy button's props, `{getText:<val>,className:<css>.copyButton}` on every fixture so far.
@@ -1423,3 +1423,19 @@ for (const version of ["2.1.287", "2.1.289", "2.1.296", "2.1.301", "2.1.304", "2
     }
   });
 }
+
+test("T-M 2.1.331 code block wrapper: props between .codeBlockWrapper, and children:[ (a spread) change no derived name; bracketed ones are refused", { skip: noFx }, () => {
+  const w = src.webview, at = w.indexOf(ANCHORS.code), from = at + ANCHORS.code.length;
+  const kids = codeChildrenEnd(w, at) - "children:[".length;
+  const withProps = (p) => w.slice(0, from) + p + w.slice(kids);
+  const base = runPlan(media, "webview", { ...src, webview: withProps("") });
+  for (const p of ["...void 0,", "...void 0,id:x,"]) {
+    const plan = runPlan(media, "webview", { ...src, webview: withProps(p) });
+    assert.deepEqual(plan.symbols, base.symbols, p);
+    assert.deepEqual(plan.degraded, [], p);
+    assert.deepEqual(textsWithout(plan), textsWithout(base), p);
+  }
+  const e = planError(media, "webview", { ...src, webview: withProps("...{a:1},") });
+  assert.equal(e.name, "LayoutError");
+  assert.match(e.message, /W6 code block children/);
+});
