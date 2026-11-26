@@ -155,11 +155,11 @@ Only the anchor is hardcoded; every other field is derived. Each failure is a
 | `afterSlashAt` | the last `X("button",{` before the anchor must contain it; the slot is right after its closing `)` and the `,` that follows | `no button element wrapping the anchor`, `the anchor is not inside the button element it should belong to`, `unexpected token after the slash-command button element` |
 | `spacerEnd` | `X("div",{className:Y.spacer}),` at most 4000 chars after the anchor | `no toolbar spacer element (right-hand group)`, `nearest spacer is N chars past the anchor ...` |
 | `toolbar`, `signatureEnd` | the last `function ` before the anchor, which must read `function X({` (anything else is the error, not a search further back); the first `}){` after it, which must come before the anchor | `no toolbar component declaration (function X({...}))`, `could not delimit the toolbar component signature` |
-| `callPropsAt` | the only `Y(<toolbar>,{` call site | `expected exactly 1 call site of X, found N` |
+| `callPropsAt` | the only `Y(<toolbar>,{` call site; with none, from 2.1.332, the only `A=<toolbar>;` alias and the one `Y(A,{` within 20000 after it (`callee` is the name called) | `expected exactly 1 call site of X, found N` |
 | `ctx` | last `X.commandRegistry` in the 60000 chars before the call site | `command registry not in the caller's scope (run mode impossible)` |
 | - | `findCommandByLabel(` and `executeCommand(` exist in the bundle | `registry method "..." missing from the bundle` |
 | `session` | `session:X` in the panel signature; optional | - |
-| `hasUsage`, `usageReserve` | `<session>.usageData.value.totalTokens` between the signature and 3000 chars past the spacer, plus the stock counter's window expression (inline `contextWindow-maxOutputTokens-<n>`, or a helper `fn(a,b){return a-Math.min(b,CAP)-RES}`); optional | - |
+| `hasUsage`, `usageReserve` | `<session>.usageData.value.totalTokens` between the signature and 3000 chars past the spacer, plus the stock counter's window expression (inline `contextWindow-maxOutputTokens-<n>`, or a helper `fn(a,b){return a-Math.min(b,CAP)-RES}`; from 2.1.332 the counter reads `contextWindow:<session>.contextGaugeFull.value`, a signal built with that helper, then the bundle's only such helper gives the reserve); optional, so a lost figure is no UNSAFE: T-E20 asserts it on every fixture | - |
 | `pieOffAt` | the stock counter component (`X(Y,{usedTokens:`): just inside its body, if its `}){` is within 400 chars of `function Y(`; optional | - |
 
 2.1.283: `jsx=F, jsxs=R, css=N7, insert=V, toolbar=YK0, ctx=X, session=$`.

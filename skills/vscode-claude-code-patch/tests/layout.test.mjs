@@ -61,9 +61,41 @@ describe("T-E20 panel layout on the fixture", () => {
     assert.equal(toolbarError, null);
     assert.ok(Object.values(toolbar.symbols()).every((v) => v !== "-"), toolbar.describe());
     assert.equal(src.slice(toolbar.signatureEnd, toolbar.signatureEnd + 3), "}){");
-    assert.ok(src.slice(0, toolbar.callPropsAt).endsWith(`(${toolbar.toolbar},{`));
+    assert.ok(src.slice(0, toolbar.callPropsAt).endsWith(`(${toolbar.callee},{`));
+    if (toolbar.callee !== toolbar.toolbar) assert.ok(src.includes(`${toolbar.callee}=${toolbar.toolbar};`), "alias assignment");
     assert.equal(src[toolbar.afterSlashAt - 1], ",");
+    // A ring that quietly lost its live figure is no UNSAFE: catch it here (2.1.332 moved the window to a signal).
+    assert.equal(toolbar.hasUsage, true, "the live usage figure");
+    assert.notEqual(toolbar.pieOffAt, null, "where the stock counter is switched off");
     assert.ok(Object.isFrozen(toolbar));
+  });
+
+  test("2.1.332 aliased call site (`br=ble;` ... `u(br,{`): same props point; two aliases or a far call are refused", { skip: skipWithoutFixtures(fx) }, () => {
+    const src = webview();
+    const lay = new Layout(src);
+    const head = src.slice(0, lay.callPropsAt);
+    const callAt = head.length - `${lay.callee},{`.length;
+    // Rewrite the fixture into the other shape: a direct call becomes an aliased one, an aliased one direct.
+    let other;
+    if (lay.callee === lay.toolbar) {
+      other = `${src.slice(0, callAt - 500)};qq9=${lay.toolbar};${src.slice(callAt - 500, callAt)}qq9${src.slice(callAt + lay.toolbar.length)}`;
+    } else {
+      const assign = `${lay.callee}=${lay.toolbar};`;
+      other = src.replace(assign, "").replace(`(${lay.callee},{`, `(${lay.toolbar},{`);
+    }
+    const alt = new Layout(other);
+    assert.deepEqual(alt.symbols(), lay.symbols());
+    assert.ok(other.slice(0, alt.callPropsAt).endsWith(`(${alt.callee},{`));
+    const aliased = alt.callee === alt.toolbar ? src : other;
+    const name = alt.callee === alt.toolbar ? lay.callee : alt.callee;
+    const twice = readToolbar(`${aliased}
+/*x*/zz=${lay.toolbar};`);
+    assert.equal(twice.toolbar, null);
+    assert.match(twice.toolbarError, /expected exactly 1 call site of .+, found 0/);
+    const assign = `${name}=${lay.toolbar};`;
+    const end = aliased.indexOf(assign) + assign.length;
+    const far = `${aliased.slice(0, end)}${" ".repeat(25000)}${aliased.slice(end)}`;
+    assert.match(readToolbar(far).toolbarError, /found 0/);
   });
 
   test("anchor renamed -> toolbar null, the reason names the anchor", { skip: skipWithoutFixtures(fx) }, () => {

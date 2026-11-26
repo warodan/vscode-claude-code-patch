@@ -1247,7 +1247,7 @@ test("T-M8 a core site mangled is still a LayoutError: the whole part is refused
     })()],
     ["webview", ANCHORS.code, editOnce(w, ANCHORS.code, rename(ANCHORS.code))],
     ["webview", ANCHORS.imageBlocked, editOnce(w, ANCHORS.imageBlocked, rename(ANCHORS.imageBlocked))],
-    ["host", "H2 processRequest", editOnce(src.host, '"get_current_selection"', '"get_current_selectiox"')],
+    ["host", "H2 processRequest", editOnce(src.host, 'type==="get_current_selection"', 'type==="get_current_selectiox"')],
   ];
   for (const [target, label, text] of cases) {
     const e = planError(media, target, { ...src, [target]: text });

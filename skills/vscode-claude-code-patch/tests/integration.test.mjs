@@ -134,8 +134,8 @@ test("T-J2 a host anchor broken: H2 (core) -> chat-media applied to no target, t
     const noMedia = await noMediaBuild();
     assert.equal(noMedia.code, 0, noMedia.log);
     for (const [anchor, from, to, args] of [
-      ["H2", '"get_current_selection"', '"get_current_selectiox"', []],
-      ["H2", '"get_current_selection"', '"get_current_selectiox"', ["--ensure"]],
+      ["H2", 'type==="get_current_selection"', 'type==="get_current_selectiox"', []],
+      ["H2", 'type==="get_current_selection"', 'type==="get_current_selectiox"', ["--ensure"]],
     ]) {
       const host = swapOnce(PRISTINE.host, from, to);
       await withSandbox({ fx, host }, async (sb) => {

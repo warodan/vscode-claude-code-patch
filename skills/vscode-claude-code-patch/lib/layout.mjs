@@ -20,6 +20,8 @@ export const ANCHOR = 'title:"Show command menu (/)"';
 // treated as "not the component we think it is" (v1 values).
 const SPACER_MAX_DISTANCE = 4000;
 const REGISTRY_LOOKBACK = 60000;
+// How far after `alias=<toolbar>;` the aliased call may sit (2.1.332: ~6200).
+const ALIAS_CALL_MAX_DISTANCE = 20000;
 // Fallback auto-compact reserve, used only when the bundle's figure cannot be read.
 const USAGE_RESERVE = 13000;
 const MODEL_SIGNALS = ["currentMainLoopModel", "lastServedModel"];
@@ -181,9 +183,10 @@ export class Layout {
     this.readUsage(src, fnStart, sigEnd);
 
     // Its single call site, and the context object holding the command registry.
-    const calls = [...src.matchAll(new RegExp(`[\\w$]+\\(${escapeRe(this.toolbar)},\\{`, "g"))];
+    const calls = this.findCallSites(src);
     if (calls.length !== 1) throw new LayoutError(`expected exactly 1 call site of ${this.toolbar}, found ${calls.length}`);
     this.callPropsAt = calls[0].index + calls[0][0].length;
+    this.callee = calls[0][0].slice(calls[0][0].indexOf("(") + 1, -2); // the toolbar's name, or its alias
     const scope = src.slice(Math.max(0, this.callPropsAt - REGISTRY_LOOKBACK), this.callPropsAt);
     const registry = [...scope.matchAll(/(?<![.\w$])([\w$]+)\.commandRegistry/g)];
     if (registry.length === 0) throw new LayoutError("command registry not in the caller's scope (run mode impossible)");
@@ -194,6 +197,22 @@ export class Layout {
     }
     Object.freeze(this.modelSignals);
     Object.freeze(this);
+  }
+
+  /**
+   * Call sites `X(<toolbar>,{`. From 2.1.332 the caller binds the component to a
+   * local first (`br=ble;` ... `u(br,{`): with no direct call, a single alias
+   * assignment is followed to the calls of that alias within ALIAS_CALL_MAX_DISTANCE
+   * after it (the alias is a short local name, reused elsewhere in the bundle).
+   */
+  findCallSites(src) {
+    const callsOf = (name) => [...src.matchAll(new RegExp(`[\\w$]+\\(${escapeRe(name)},\\{`, "g"))];
+    const direct = callsOf(this.toolbar);
+    if (direct.length) return direct;
+    const aliases = [...src.matchAll(new RegExp(`(?<![\\w$.])([\\w$]+)=${escapeRe(this.toolbar)}[;,]`, "g"))];
+    if (aliases.length !== 1) return [];
+    const at = aliases[0].index;
+    return callsOf(aliases[0][1]).filter((m) => m.index > at && m.index - at <= ALIAS_CALL_MAX_DISTANCE);
   }
 
   /**
@@ -234,10 +253,20 @@ export class Layout {
   readReserve(src, body, value) {
     const inline = body.match(new RegExp(`${value}\\.contextWindow-${value}\\.maxOutputTokens-(\\d+)`));
     if (inline) return Number(inline[1]);
+    const helper = (name) =>
+      `function ${name}\\(([\\w$]+),([\\w$]+)\\)\\{return \\1-Math\\.min\\(\\2,[\\w$]+\\)-([\\w$]+|\\d+)\\}`;
     const call = body.match(new RegExp(`([\\w$]+)\\(${value}\\.contextWindow,${value}\\.maxOutputTokens\\)`));
-    if (!call) return null;
-    const fn = src.match(new RegExp(
-      `function ${escapeRe(call[1])}\\(([\\w$]+),([\\w$]+)\\)\\{return \\1-Math\\.min\\(\\2,[\\w$]+\\)-([\\w$]+|\\d+)\\}`));
+    if (call) return this.reserveOf(src, src.match(new RegExp(helper(escapeRe(call[1])))));
+    // 2.1.332+: the counter's window is a session signal computed from usageData by
+    // the same helper, `usedTokens:<v>.totalTokens,contextWindow:<session>.contextGaugeFull.value`.
+    const gauge = new RegExp(`usedTokens:${value}\\.totalTokens,contextWindow:${escapeRe(this.session)}\\.[\\w$]+\\.value[,}]`);
+    if (!gauge.test(body)) return null;
+    const fns = [...src.matchAll(new RegExp(helper("[\\w$]+"), "g"))];
+    return this.reserveOf(src, fns.length === 1 ? fns[0] : null);
+  }
+
+  /** The reserve a `return a-Math.min(b,CAP)-RES` helper subtracts; the fallback when unreadable. */
+  reserveOf(src, fn) {
     if (!fn) return USAGE_RESERVE;
     if (/^\d+$/.test(fn[3])) return Number(fn[3]);
     const res = src.match(new RegExp(`(?:var|let|const) ${escapeRe(fn[3])}=(\\d+)[;,]`));
