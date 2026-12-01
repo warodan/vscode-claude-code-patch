@@ -143,7 +143,7 @@ for (const m of s.matchAll(new RegExp(source, "g"))) {
   if (++n <= 20) console.log("@" + m.index, at >= 0 ? "(" + (m.index - at) + " from the anchor)" : "", JSON.stringify(m.slice(0, 6)));
 }
 console.log(n, "match(es)");
-' "$W" 'function ([\w$]+)\(\{(?:[^{}]*,)?context:([\w$]+)[^{}]*\}\)\{' 'title:`Image blocked: ${'
+' "$W" 'function ([\w$]+)\(\{(?:[^{}]*,)?context:([\w$]+)[^{}]*\}\)\{' '"span",{title:`Image blocked: ${'
 ```
 
 **Moved or vanished.** A literal found 0 times: probe a shorter, distinctive
@@ -219,7 +219,7 @@ five literals (`ANCHORS` in `parts/chat-media.mjs`), each exactly once:
 | literal | what it marks |
 | --- | --- |
 | `.codeBlockWrapper,` | the code block wrapper, `children:[` after it (other props may come between) (W1 helper block before its component, W6 card after `<pre>`, `jsxs`) |
-| `` title:`Image blocked: ${ `` | the markdown component `H$` (W2), which W3-W5 are measured from |
+| `` "span",{title:`Image blocked: ${ `` | the markdown component `H$` (W2), which W3-W5 are measured from |
 | `.urlTransform\|\|` (in the file: two plain bars) | react-markdown's default URL filter (W3) |
 | `"Copy Link"` | the window of the `useRef`/`useEffect` names |
 | `fileOpener={open:` | the channel guard: requests travel the stock `fileOpener` path |
@@ -232,7 +232,7 @@ window starts at the end of its signature. A W2 failure hides every label after
 it: fix W2 first. The helper block needs `comms.connection.value.sendRequest`
 and React's `jsx`, `jsxs` and four hooks; if the bundle stopped exposing one of
 them, `assets/webview-helpers.js` has to change, not only a regex.
-`integration.test.mjs` spells `` title:`Image blocked: ${ `` literally (`W2`,
+`integration.test.mjs` spells `` "span",{title:`Image blocked: ${ `` literally (`W2`,
 T-J6): if you re-teach it, move that literal with it.
 
 W3 finds react-markdown's call in one of three shapes: `{remarkPlugins:` spelled in

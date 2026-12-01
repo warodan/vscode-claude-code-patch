@@ -62,7 +62,10 @@ describe("T-E20 panel layout on the fixture", () => {
     assert.ok(Object.values(toolbar.symbols()).every((v) => v !== "-"), toolbar.describe());
     assert.equal(src.slice(toolbar.signatureEnd, toolbar.signatureEnd + 3), "}){");
     assert.ok(src.slice(0, toolbar.callPropsAt).endsWith(`(${toolbar.callee},{`));
-    if (toolbar.callee !== toolbar.toolbar) assert.ok(src.includes(`${toolbar.callee}=${toolbar.toolbar};`), "alias assignment");
+    if (toolbar.callee !== toolbar.toolbar) {
+      assert.ok(toolbar.aliasAssign.startsWith(`${toolbar.callee}=`) && toolbar.aliasAssign.endsWith(toolbar.toolbar), "alias assignment");
+      assert.ok(src.includes(`${toolbar.aliasAssign};`), "alias assignment in the bundle");
+    }
     assert.equal(src[toolbar.afterSlashAt - 1], ",");
     // A ring that quietly lost its live figure is no UNSAFE: catch it here (2.1.332 moved the window to a signal).
     assert.equal(toolbar.hasUsage, true, "the live usage figure");
@@ -70,7 +73,7 @@ describe("T-E20 panel layout on the fixture", () => {
     assert.ok(Object.isFrozen(toolbar));
   });
 
-  test("2.1.332 aliased call site (`br=ble;` ... `u(br,{`): same props point; two aliases or a far call are refused", { skip: skipWithoutFixtures(fx) }, () => {
+  test("2.1.332/2.1.333 aliased call site (`br=ble;` or `Sl=c?w:FQ;` ... `u(br,{`): same props point; two aliases or a far call are refused", { skip: skipWithoutFixtures(fx) }, () => {
     const src = webview();
     const lay = new Layout(src);
     const head = src.slice(0, lay.callPropsAt);
@@ -80,19 +83,20 @@ describe("T-E20 panel layout on the fixture", () => {
     if (lay.callee === lay.toolbar) {
       other = `${src.slice(0, callAt - 500)};qq9=${lay.toolbar};${src.slice(callAt - 500, callAt)}qq9${src.slice(callAt + lay.toolbar.length)}`;
     } else {
-      const assign = `${lay.callee}=${lay.toolbar};`;
-      other = src.replace(assign, "").replace(`(${lay.callee},{`, `(${lay.toolbar},{`);
+      const assign = `${lay.aliasAssign};`;
+      other = src.replace(assign, "");
+      other = other.slice(0, lay.callPropsAt - `${lay.callee},{`.length - assign.length) + `${lay.toolbar},{` + other.slice(lay.callPropsAt - assign.length);
     }
     const alt = new Layout(other);
     assert.deepEqual(alt.symbols(), lay.symbols());
     assert.ok(other.slice(0, alt.callPropsAt).endsWith(`(${alt.callee},{`));
     const aliased = alt.callee === alt.toolbar ? src : other;
-    const name = alt.callee === alt.toolbar ? lay.callee : alt.callee;
+    const aliasAssign = alt.callee === alt.toolbar ? lay.aliasAssign : alt.aliasAssign;
     const twice = readToolbar(`${aliased}
 /*x*/zz=${lay.toolbar};`);
     assert.equal(twice.toolbar, null);
     assert.match(twice.toolbarError, /expected exactly 1 call site of .+, found 0/);
-    const assign = `${name}=${lay.toolbar};`;
+    const assign = `${aliasAssign};`;
     const end = aliased.indexOf(assign) + assign.length;
     const far = `${aliased.slice(0, end)}${" ".repeat(25000)}${aliased.slice(end)}`;
     assert.match(readToolbar(far).toolbarError, /found 0/);

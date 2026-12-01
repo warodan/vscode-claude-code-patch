@@ -20,7 +20,7 @@ export const ANCHOR = 'title:"Show command menu (/)"';
 // treated as "not the component we think it is" (v1 values).
 const SPACER_MAX_DISTANCE = 4000;
 const REGISTRY_LOOKBACK = 60000;
-// How far after `alias=<toolbar>;` the aliased call may sit (2.1.332: ~6200).
+// How far after `alias=<toolbar>;` the aliased call may sit (2.1.332: ~6200; 2.1.333: ~8100).
 const ALIAS_CALL_MAX_DISTANCE = 20000;
 // Fallback auto-compact reserve, used only when the bundle's figure cannot be read.
 const USAGE_RESERVE = 13000;
@@ -201,17 +201,25 @@ export class Layout {
 
   /**
    * Call sites `X(<toolbar>,{`. From 2.1.332 the caller binds the component to a
-   * local first (`br=ble;` ... `u(br,{`): with no direct call, a single alias
+   * local first (`br=ble;` ... `u(br,{`; from 2.1.333 a ternary whose last branch is
+   * the toolbar, `Sl=c?w:FQ;` ... `d(Sl,{`): with no direct call, a single alias
    * assignment is followed to the calls of that alias within ALIAS_CALL_MAX_DISTANCE
    * after it (the alias is a short local name, reused elsewhere in the bundle).
+   * `aliasAssign` keeps the assignment text (without its `;`), or null.
    */
   findCallSites(src) {
+    this.aliasAssign = null;
     const callsOf = (name) => [...src.matchAll(new RegExp(`[\\w$]+\\(${escapeRe(name)},\\{`, "g"))];
     const direct = callsOf(this.toolbar);
     if (direct.length) return direct;
-    const aliases = [...src.matchAll(new RegExp(`(?<![\\w$.])([\\w$]+)=${escapeRe(this.toolbar)}[;,]`, "g"))];
+    // 2.1.332: `br=ble;`. 2.1.333: `Sl=xBe&&b()?xBe:FQ;`, where xBe=pBe(FQ) is a memo
+    // wrapper that forwards every prop, so the toolbar is still the one called.
+    const aliases = [
+      ...src.matchAll(new RegExp(`(?<![\\w$.])([\\w$]+)=(?:[^;,={}]{0,60}[?:])?${escapeRe(this.toolbar)}[;,]`, "g")),
+    ];
     if (aliases.length !== 1) return [];
     const at = aliases[0].index;
+    this.aliasAssign = aliases[0][0].slice(0, -1);
     return callsOf(aliases[0][1]).filter((m) => m.index > at && m.index - at <= ALIAS_CALL_MAX_DISTANCE);
   }
 

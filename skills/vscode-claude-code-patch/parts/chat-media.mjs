@@ -42,7 +42,7 @@ export const LANG_PLACEHOLDER = "__CC_LANG__";
  */
 export const ANCHORS = Object.freeze({
   code: ".codeBlockWrapper,",
-  imageBlocked: "title:`Image blocked: ${",
+  imageBlocked: '"span",{title:`Image blocked: ${', // 2.1.333: a second title in a BlockedImage branch
   urlTransform: ".urlTransform||",
   copyLink: '"Copy Link"',
   fileOpener: "fileOpener={open:",
@@ -50,11 +50,12 @@ export const ANCHORS = Object.freeze({
 
 /**
  * Offset right after the `[` of the code block wrapper's `children:[`, given the
- * offset of ANCHORS.code; -1 without one. Props without brackets may stand
- * between the anchor and `children:[` (a spread `...void 0,` in 2.1.331).
+ * offset of ANCHORS.code; -1 without one. Props without braces or square brackets may stand
+ * between the anchor and `children:[` (a spread `...void 0,` in 2.1.331; with a call
+ * in it, `...q&&b()?q.codeHead(e):void 0,`, in 2.1.333).
  */
 export function codeChildrenEnd(src, at) {
-  const re = /(?:[^{}()[\]]{0,200}?,)?children:\[/y;
+  const re = /(?:[^{}[\]]{0,200}?,)?children:\[/y;
   re.lastIndex = at + ANCHORS.code.length;
   return re.exec(src) ? re.lastIndex : -1;
 }
@@ -345,6 +346,8 @@ function planWebview(src, ctx) {
   // opener is read off the context (`J?.fileOpener`); from 2.1.282 each text chunk
   // is drawn by a memo component that receives it as a prop (`{source:U,fileOpener:Z,...}`).
   // From 2.1.296 the handler also takes the platform as a fourth argument.
+  // From 2.1.333 the click is a block with one statement before the call
+  // (`onClick:(s)=>{if(b())kSe(s);gft(s,e,o,r)}`, a footnote jump).
   // From 2.1.319 a link is a component of its own standing right before H$
   // (`function X({href:e,...,fileOpener:i,...})`), which the chunk component draws
   // with its fileOpener prop: the click is then inside X, before H$'s body.
@@ -357,7 +360,7 @@ function planWebview(src, ctx) {
       linkComp = { name: m[1], href: m[2], opener: m[3], end: linkFrom + m.index + m[0].length };
     }
     const clickRe = new RegExp(
-      `onClick:\\((${ID})\\)=>(${ID})\\(\\1,(${ID}),(?:${esc(cx)}\\?\\.fileOpener|(${ID}))(?:,[^()]*)?\\)`);
+      `onClick:\\((${ID})\\)=>(?:\\{(?:[^{};]*;)?)?(${ID})\\(\\1,(${ID}),(?:${esc(cx)}\\?\\.fileOpener|(${ID}))(?:,[^()]*)?\\)`);
     const click = derive(ctx, "W4 link onClick", () => (linkComp
       ? ctx.firstAfter(clickRe, linkComp.end, h.index - linkComp.end)
       : ctx.firstAfter(clickRe, hBody, 1800)));

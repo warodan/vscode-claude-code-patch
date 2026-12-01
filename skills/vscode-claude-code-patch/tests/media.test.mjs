@@ -1131,7 +1131,7 @@ test("chat-media refuses a pristine copy that already holds __cc names", { skip:
 
 test("W4 on the link component: a wrong prop in the click or at the call site leaves md links out", { skip: noFx }, (t) => {
   const sig = /function ([\w$]+)\(\{href:([\w$]+),[^{}]*fileOpener:([\w$]+),[^{}]*\}\)\{/.exec(src.webview);
-  const click = sig && new RegExp(`onClick:\\(([\\w$]+)\\)=>([\\w$]+)\\(\\1,${escRe(sig[2])},${escRe(sig[3])},`).exec(src.webview);
+  const click = sig && new RegExp(`onClick:\\(([\\w$]+)\\)=>(?:\\{(?:[^{};]*;)?)?([\\w$]+)\\(\\1,${escRe(sig[2])},${escRe(sig[3])},`).exec(src.webview);
   const site = sig && new RegExp(`\\(${escRe(sig[1])},\\{href:[\\w$]+,(?:[^{}]*,)?fileOpener:[\\w$]+,`).exec(src.webview);
   if (!click || !site) return t.skip("no link component shape in this fixture");
   const swapped = click[0].replace(`,${sig[2]},${sig[3]},`, `,${sig[3]},${sig[2]},`);
@@ -1291,7 +1291,8 @@ function webviewVariants() {
   const filterParam = new RegExp(`^function ${escRe(s.urlFilter)}\\((${ID})`).exec(w.slice(filterAt))[1];
   const stock = /\.urlTransform\|\|([\w$]+)/.exec(w)[1];
   const linkSig = new RegExp(`function ${escRe(s.link)}\\(([^)]*)\\)\\{`).exec(w);
-  const click = new RegExp(`onClick:\\((${ID})\\)=>${escRe(s.link)}\\(([^()]*)\\)`).exec(w);
+  // click: 1 the event, 2 a block opening with one statement (2.1.333) or "", 3 the arguments.
+  const click = new RegExp(`onClick:\\((${ID})\\)=>((?:\\{(?:[^{};]*;)?)?)${escRe(s.link)}\\(([^()]*)\\)`).exec(w);
   const comp = /function ([\w$]+)\(\{href:[\w$]+,[^{}]*fileOpener:[\w$]+,[^{}]*\}\)\{/.exec(w);
   const chunk = /\{source:([\w$]+),fileOpener:([\w$]+),/.exec(w);
   const renameAll = (text, from, to) => text.replace(new RegExp(`(?<![\\w$.])${escRe(from)}(?![\\w$])`, "g"), () => to);
@@ -1320,7 +1321,8 @@ function webviewVariants() {
       })()],
       ["W3 markdown function another parameter", w.replace(new RegExp(`function ${escRe(s.markdown)}\\((${ID})\\)\\{`), (m0, p) => `function ${s.markdown}(${p},q7){`)],
       ["W4 handler another parameter", editOnce(w, linkSig[0], `function ${s.link}(${linkSig[1]},q7){`)],
-      ["W4 onClick another argument", editOnce(w, click[0], `onClick:(${click[1]})=>${s.link}(${click[2]},!0)`)],
+      ["W4 onClick another argument", editOnce(w, click[0], `onClick:(${click[1]})=>${click[2]}${s.link}(${click[3]},!0)`)],
+      ["W4 onClick a block with a statement before the call", editOnce(w, click[0], `onClick:(${click[1]})=>{if(q7())q8(${click[1]});${s.link}(${click[3]})${click[2] ? "" : "}"}`)],
       comp && ["W4 link component call: another prop before href", editOnce(w, `(${comp[1]},{href:`, `(${comp[1]},{key:"k",href:`)],
       chunk && ["W4 chunk props reordered", editOnce(w, chunk[0], `{fileOpener:${chunk[2]},source:${chunk[1]},`)],
       ["W4 handler renamed", renameAll(w, s.link, `${s.link}Q`), { link: `${s.link}Q` }],
@@ -1339,7 +1341,7 @@ function webviewVariants() {
       ["W3 platform filter falls back on another value", swapIn(w, filterAt, filterAt + 300, `return ${stock}(${filterParam})`, `return ${stock}(q7)`),
         [["md links", "W3 platform filter:"], ["md images", "W3 platform filter:"]]],
       ["W4 handler doubled", `${w}\n/*${linkSig[0]}*/`, [["md links", "W4 link handler signature:"]]],
-      ["W4 onClick without the opener", editOnce(w, click[0], `onClick:(${click[1]})=>${s.link}(${click[2].split(",").slice(0, 2).join(",")})`), [["md links", "W4 link onClick:"]]],
+      ["W4 onClick without the opener", editOnce(w, click[0], `onClick:(${click[1]})=>${click[2]}${s.link}(${click[3].split(",").slice(0, 2).join(",")})`), [["md links", "W4 link onClick:"]]],
       ["W5 img without alt", swapIn(w, imgAt, mdimgAt, imgText, `img:({src:${img.src}})=>{`), [["md images", "W5 markdown img:"]]],
     ].filter(Boolean),
     // [label, webview]: core, the whole part refused.
@@ -1429,7 +1431,7 @@ test("T-M 2.1.331 code block wrapper: props between .codeBlockWrapper, and child
   const kids = codeChildrenEnd(w, at) - "children:[".length;
   const withProps = (p) => w.slice(0, from) + p + w.slice(kids);
   const base = runPlan(media, "webview", { ...src, webview: withProps("") });
-  for (const p of ["...void 0,", "...void 0,id:x,"]) {
+  for (const p of ["...void 0,", "...void 0,id:x,", "...q&&b()?q.codeHead(e):void 0,"]) {
     const plan = runPlan(media, "webview", { ...src, webview: withProps(p) });
     assert.deepEqual(plan.symbols, base.symbols, p);
     assert.deepEqual(plan.degraded, [], p);

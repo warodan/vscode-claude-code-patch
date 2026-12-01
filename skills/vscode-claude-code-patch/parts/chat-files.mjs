@@ -1,6 +1,13 @@
 import fs from "node:fs";
 
 export const ANCHOR = "{hostReportsDocumentCloses:!0});";
+/**
+ * The session manager statement right after ANCHOR: an optional `if(` (2.1.333) and up
+ * to three argument-less calls before `q=new C(G,U)`, then `;` or `,`. Groups: 1 `if(`,
+ * 2 the calls, 3 q, 4 C, 5 G, 6 U, 7 the terminator.
+ */
+export const MANAGER_RE = /^(if\()?((?:[\w$]+(?:\.[\w$]+)*\(\),){0,3})([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\)([;,])/;
+const esc = (s) => s.replace(/[$]/g, "\\$&");
 /** Languages of the label table in the asset; the configured one replaces __CC_LANG__. */
 export const LANGUAGES = Object.freeze(["en", "ru"]);
 export function helpersText(language = "en") {
@@ -31,12 +38,16 @@ export default {
     // and the rest (`KHt(document);`) follows as a statement of its own, in the same
     // order. The statement is a plain expression (the binding is declared earlier,
     // F-binding), never a declaration list, so the split cannot turn into `let ...,x;`.
-    const m = /^([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\)[;,]/.exec(src.slice(end));
-    guard(ctx, "F-manager", m);
+    // From 2.1.333 the assignment stands inside an if condition, after a call or two:
+    // `if(Jee.addSignInLook(),c=new Bz(l,u),ete.addHeaderLook(),!window...)`. There
+    // CC-SESS is one comma expression of its own, so the condition and its value stay.
+    const m = MANAGER_RE.exec(src.slice(end));
+    guard(ctx, "F-manager", m && (!m[1] || m[7] === ","));
+    const [inIf, q, managerClass, context] = [Boolean(m[1]), m[3], m[4], m[6]];
     const before = src.slice(Math.max(0, at - 300), at);
-    guard(ctx, "F-binding", before.includes(`,${m[1]}=void 0,`));
-    guard(ctx, "F-context", before.includes(`,${m[4]}=new `));
-    const cls = derive(ctx, "F-activeSession", () => ctx.once(`class ${m[2]}{`)) + `class ${m[2]}{`.length;
+    guard(ctx, "F-binding", new RegExp(`(?:,|let )${esc(q)}=void 0,`).test(before));
+    guard(ctx, "F-context", before.includes(`,${context}=new `));
+    const cls = derive(ctx, "F-activeSession", () => ctx.once(`class ${managerClass}{`)) + `class ${managerClass}{`.length;
     guard(ctx, "F-activeSession", src.slice(cls, cls + 3000).includes("activeSession="));
     guard(ctx, "F-row", ctx.count(/class [\w$]+\{type;content;parentToolUseId;sdkParentToolUseId;/) === 1);
     guard(ctx, "F-ReadCoalesced", src.includes('"ReadCoalesced"'));
@@ -46,10 +57,12 @@ export default {
     if (!LANGUAGES.includes(language)) throw new ctx.LayoutError(`chat-files: unknown language ${JSON.stringify(language)}`);
     return {
       edits: [
-        { at: end + m[0].length, text: `/*CC-SESS*/globalThis.__ccSessions=${m[1]};globalThis.__ccFilesCtx=${m[4]};try{__ccFilesBoot()}catch(__ccE){}` },
+        { at: end + m[0].length, text: inIf
+          ? `/*CC-SESS*/(globalThis.__ccSessions=${q},globalThis.__ccFilesCtx=${context},(()=>{try{__ccFilesBoot()}catch(__ccE){}})()),`
+          : `/*CC-SESS*/globalThis.__ccSessions=${q};globalThis.__ccFilesCtx=${context};try{__ccFilesBoot()}catch(__ccE){}` },
         { at: src.length, text: "\n/*CC-FILES*/" + helpersText(language) },
       ],
-      requires: [], symbols: { manager: m[1], managerClass: m[2], context: m[4] }, notes: [],
+      requires: [], symbols: { manager: q, managerClass, context }, notes: [],
     };
   },
 };

@@ -155,7 +155,7 @@ Only the anchor is hardcoded; every other field is derived. Each failure is a
 | `afterSlashAt` | the last `X("button",{` before the anchor must contain it; the slot is right after its closing `)` and the `,` that follows | `no button element wrapping the anchor`, `the anchor is not inside the button element it should belong to`, `unexpected token after the slash-command button element` |
 | `spacerEnd` | `X("div",{className:Y.spacer}),` at most 4000 chars after the anchor | `no toolbar spacer element (right-hand group)`, `nearest spacer is N chars past the anchor ...` |
 | `toolbar`, `signatureEnd` | the last `function ` before the anchor, which must read `function X({` (anything else is the error, not a search further back); the first `}){` after it, which must come before the anchor | `no toolbar component declaration (function X({...}))`, `could not delimit the toolbar component signature` |
-| `callPropsAt` | the only `Y(<toolbar>,{` call site; with none, from 2.1.332, the only `A=<toolbar>;` alias and the one `Y(A,{` within 20000 after it (`callee` is the name called) | `expected exactly 1 call site of X, found N` |
+| `callPropsAt` | the only `Y(<toolbar>,{` call site; with none, from 2.1.332, the only `A=<toolbar>;` alias (from 2.1.333 also a ternary ending in it, `A=c?w:<toolbar>;`, where `w` is a memo wrapper of the toolbar that forwards every prop) and the one `Y(A,{` within 20000 after it (`callee` is the name called, `aliasAssign` the assignment) | `expected exactly 1 call site of X, found N` |
 | `ctx` | last `X.commandRegistry` in the 60000 chars before the call site | `command registry not in the caller's scope (run mode impossible)` |
 | - | `findCommandByLabel(` and `executeCommand(` exist in the bundle | `registry method "..." missing from the bundle` |
 | `session` | `session:X` in the panel signature; optional | - |
@@ -184,10 +184,10 @@ leaves md links and md images out instead of refusing the part.
 
 | # | insert | anchor, derivation (window) | where | 2.1.280 |
 | --- | --- | --- | --- | --- |
-| W1 | `/*CC-HELP*/` + the helper block | `.codeBlockWrapper,`, then `children:[` after props without brackets (`...void 0,` from 2.1.331; `codeChildrenEnd`); the code block component = last `function (ID)\(<props children>\)\{` within 400 before it; cross-check `pre:\(<props children>\)=>(ID)\(<code>,\{(?:[^{}]*,)?children:(ID)[,}]` within 2500 after the markdown component's body, group 3 equal to group 1 (other props of the element may come before `children:`) | before `function Zy0(`, top level | @3683376 |
-| W2 | `/*CC-CTX*/if(J)globalThis.__ccCtx=J;` | `` title:`Image blocked: ${ ``; the markdown component `H$` = last `function (ID)\(<props content, context>\)\{` within 3000 before it | start of `H$`'s body | @3682283 |
+| W1 | `/*CC-HELP*/` + the helper block | `.codeBlockWrapper,`, then `children:[` after props without braces or square brackets (`...void 0,` from 2.1.331, `...q&&b()?q.codeHead(e):void 0,` from 2.1.333; `codeChildrenEnd`); the code block component = last `function (ID)\(<props children>\)\{` within 400 before it; cross-check `pre:\(<props children>\)=>(ID)\(<code>,\{(?:[^{}]*,)?children:(ID)[,}]` within 2500 after the markdown component's body, group 3 equal to group 1 (other props of the element may come before `children:`) | before `function Zy0(`, top level | @3683376 |
+| W2 | `/*CC-CTX*/if(J)globalThis.__ccCtx=J;` | `` "span",{title:`Image blocked: ${ `` (2.1.333 added a second title in a `BlockedImage` branch); the markdown component `H$` = last `function (ID)\(<props content, context>\)\{` within 3000 before it | start of `H$`'s body | @3682283 |
 | W3 | `/*CC-URL*/urlTransform:__ccUrl,` | react-markdown's call and the stock URL filter: see the block below the table | before `remarkPlugins:`; from 2.1.296 right after the spread `...F(a,b),`; from 2.1.301 right after the call's own `urlTransform:U,`; either way our key wins | @3682462 |
-| W4 | `/*CC-LINK*/if(__ccLink($,J,Z))return;` | first `onClick:\((ID)\)=>(ID)\(\1,(ID),(<ctx>\?\.fileOpener|ID)(?:,[^()]*)?\)` within 1800 after `H$`'s body (from 2.1.282 the third argument is the chunk memo component's prop, checked against `\{(?=(?:[^{}]*,)?source:ID[,}])(?:[^{}]*,)?fileOpener:<it>[,}]` (both props, any order) between the body and the click; from 2.1.296 the call and the handler take further arguments, the platform first; from 2.1.319 the click stands in a link component of its own within 900 before `H$`, signature with `href:` and `fileOpener:`: the call must pass those two props, and the chunk component must draw it, `\(<link>,\{(?=(?:[^{}]*,)?href:)(?:[^{}]*,)?fileOpener:(ID)[,}]` within 2500 after the body with its own `fileOpener` prop, `W4 link component call`); `function <handler>\((ID),(ID),(ID)(?:,[^)]*)?\)\{` exactly once | start of the link handler `Jy0` | @3683252 |
+| W4 | `/*CC-LINK*/if(__ccLink($,J,Z))return;` | first `onClick:\((ID)\)=>(ID)\(\1,(ID),(<ctx>\?\.fileOpener|ID)(?:,[^()]*)?\)` within 1800 after `H$`'s body (from 2.1.282 the third argument is the chunk memo component's prop, checked against `\{(?=(?:[^{}]*,)?source:ID[,}])(?:[^{}]*,)?fileOpener:<it>[,}]` (both props, any order) between the body and the click; from 2.1.296 the call and the handler take further arguments, the platform first; from 2.1.319 the click stands in a link component of its own within 900 before `H$`, signature with `href:` and `fileOpener:`: the call must pass those two props, and the chunk component must draw it, `\(<link>,\{(?=(?:[^{}]*,)?href:)(?:[^{}]*,)?fileOpener:(ID)[,}]` within 2500 after the body with its own `fileOpener` prop, `W4 link component call`; from 2.1.333 the arrow may be a block with one statement before the call, `=>{if(b())kSe(s);<handler>(...)}`); `function <handler>\((ID),(ID),(ID)(?:,[^)]*)?\)\{` exactly once | start of the link handler `Jy0` | @3683252 |
 | W5 | `/*CC-MDIMG*/{let __ccR=__ccImg(q,U);if(__ccR)return __ccR}` | first `img:\(<props src, alt>\)=>\{` within 2500 after `H$`'s body | start of the `img` component | @3683031 |
 | W6 | `,/*CC-CODE*/__ccCodeBar($)` | the W1 anchor; the `]` matching its `[` (string-aware bracket scan) | before that `]`, after `<pre>` | @3683571 |
 | W7 | `/*CC-QUOTE*/blockquote:__ccQuote,` | `components:(?:\{|(ID),)` within 200 after the W3 react-markdown call (from 2.1.304 a memo name: see W3 from 2.1.304); the copy button `(?<![.\w$])<jsx>\((ID),\{getText:` right at the end of the W1 anchor (window 0: the wrapper's first child); its props (`ctx.matchBracket` on that `{`) must close before W6's `]` and hold `[,{]className:<css>\.copyButton[,}]`. Only group 1 is used, so the `getText` body may be anything (2.1.330 made it a block) | first key of the components map | @3682493 |
@@ -279,7 +279,7 @@ stay. Host H1/H2 are in the next section.
 | hooks useState/useCallback | groups 3, 5 | `[a,b]=S(null),c=C((` within 800 after `H$`'s body |
 | W3 react-markdown call | `<md>`, `<plat>`, the insert point | `X(Y,{remarkPlugins:` or `X(Y,{...P(<any args>),` within 2400 after `H$`'s body |
 | W3 filter, platform destructure, options, filter | stock filter, `<plat>`, platform filter; the last only cross-checks | any parameter list, any keys around `urlTransform:` |
-| W4 link onClick | handler (group 2); href and opener cross-checked | any arguments after the third |
+| W4 link onClick | handler (group 2); href and opener cross-checked | any arguments after the third; a block body with one statement before the call |
 | W4 chunk prop, link component call | cross-checks only | `source:`, `href:` and `fileOpener:` in any order |
 | W4 handler signature | event, href, opener | any parameters after the third |
 | W5 markdown img | `src`, `alt` locals, body start | `img:({...src:,alt:...})=>{` within 2500 after `H$`'s body |
@@ -538,8 +538,8 @@ right after the statement that follows the anchor `{hostReportsDocumentCloses:!0
 (`q=new n61(G,U);` in 2.1.283: the session manager and the window context; the
 class is `y61`/`C61`/`r61`/`n61` in 280-283, the start function `uX5`/`BY5`/`mY5`/`sY5`).
 F2 `/*CC-FILES*/` + `assets/files-helpers.js` at the end. Guards: the anchor once;
-the statement `^([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\)[;,]` right after it (F-manager; uses groups 1, 2, 4);
-`,<q>=void 0,` and `,<U>=new ` within 300 chars before the anchor; `activeSession=`
+the statement `MANAGER_RE` right after it (F-manager: an optional `if(`, up to three argument-less calls, `q=new C(G,U)`, `;` or `,`; uses q, C, U);
+`,<q>=void 0,` (from 2.1.333 `let <q>=void 0,`) and `,<U>=new ` within 300 chars before the anchor; `activeSession=`
 within the first 3000 chars of the manager class; the window row class
 `class X{type;content;parentToolUseId;sdkParentToolUseId;` once; `"ReadCoalesced"`
 present and `input:{fileReads:` once; no `__cc`.
@@ -551,6 +551,12 @@ expression and the rest (`KHt(document);`) follows as a statement of its own, in
 the same order. That is safe because the statement is a plain expression (the
 binding is declared earlier, F-binding), never a declaration list, so the split
 cannot turn into `let ...,x;`.
+
+**F-manager from 2.1.333.** The assignment moved into an if condition, after a
+call: `if(Jee.addSignInLook(),c=new Bz(l,u),ete.addHeaderLook(),!window...)V7e(...)`.
+A statement there would not parse, so `CC-SESS` is one parenthesised comma
+expression ending in `,`: `/*CC-SESS*/(globalThis.__ccSessions=<q>,globalThis.__ccFilesCtx=<U>,(()=>{try{__ccFilesBoot()}catch(__ccE){}})()),`.
+The condition's value is still its last element. Inside `if(` the terminator must be `,`.
 
 Runtime: `__ccFilesBoot` adds one fixed button (top right, `z-index:9999`) unless
 `window.IS_SESSION_LIST_ONLY` or chat-media's helpers are missing. Its texts come from `__ccFilesLabels`. The panel reads
@@ -723,7 +729,7 @@ CCP_FIXTURES="<fixture folder>" node "<skill folder>/tests/run.mjs" "<skill fold
 - Tests that spell an anchor literally instead of importing it; when that anchor is re-taught, move the literal with it:
   - panel anchor `title:"Show command menu (/)"`: `engine.test.mjs` (T-E21, which renames it and expects its error text), `layout.test.mjs` ("readToolbar never throws", the expected error text), and `tests/lib/xpatch.mjs` (`ANCHOR`, the foreign patcher). With that anchor missing, xpatch's `patch-toolbar`/`toolbar-nomark` insert at offset 9 of the file and T-N3 passes vacuously.
   - `("/compact",[])`: `icons.test.mjs` (`COMPACT`; T-N10 chat-icons and the T-I1 guards also hard-code the 2.1.280 handler `let l6=()=>{Z("/compact",[])}`) and `integration.test.mjs` (`COMPACT`, T-J6).
-  - `` title:`Image blocked: ${ ``: `integration.test.mjs` (`W2`, T-J6).
+  - `` "span",{title:`Image blocked: ${ ``: `integration.test.mjs` (`W2`, T-J6).
   - `"revealInExplorer"` and `"get_current_selection"`: `integration.test.mjs` (T-J2) and `media.test.mjs` (T-N5/T-N6 host); `media.test.mjs` also expects `async processRequest(` exactly twice in the host, on any fixture.
   All but xpatch's fail until their literal follows the anchor; xpatch's stays green and proves nothing.
 - Read the summary lines at the end (`tests N`, `pass N`, `fail N`, `skipped N`): a run with `tests 0` ran nothing. Always go through `run.mjs`; it strips `NODE_TEST_CONTEXT`, which makes a nested `node --test` report to a parent that is not listening and silently run nothing.
