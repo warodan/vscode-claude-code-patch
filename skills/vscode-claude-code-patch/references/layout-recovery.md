@@ -103,13 +103,13 @@ const w = fs.readFileSync(path.join(fx, "index.js.orig"), "utf8");
 const h = fs.readFileSync(path.join(fx, "extension.js"), "utf8");
 const hits = (s, lit) => s.split(lit).length - 1;
 console.log("panel  ", hits(w, ANCHOR), JSON.stringify(ANCHOR));
-for (const lit of [...Object.values(ANCHORS), "(\"/compact\",[])", FILES]) console.log("webview", hits(w, lit), JSON.stringify(lit));
+for (const lit of [...Object.values(ANCHORS), "(\"/compact\",[])", "(\"/compact\",[],!0)", FILES]) console.log("webview", hits(w, lit), JSON.stringify(lit));
 for (const [k, re] of Object.entries(HOST_RES)) console.log("host   ", [...h.matchAll(new RegExp(re.source, "g"))].length, k);
 console.log("__cc   ", hits(w, "__cc"), hits(h, "__cc"), "(webview, host: must be 0 0)");
 ' "$STAGE" "$FX"
 ```
 
-The census types the buttons' anchor `("/compact",[])` itself: `parts/chat-icons.mjs`
+The census types the buttons' anchor `("/compact",[])` (from 2.1.334 `("/compact",[],!0)`; one of the two says 1, the other 0) itself: `parts/chat-icons.mjs`
 keeps it in a constant it does not export. After re-teaching that anchor, edit
 the census line too, or it keeps counting the old literal.
 

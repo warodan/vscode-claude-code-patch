@@ -98,7 +98,9 @@ const TEXTS = Object.freeze({
 // A text button: the stock .menuButton is a 26px circle, so its width and shape are overridden.
 const LABEL_STYLE = 'style:{width:"auto",minWidth:"26px",padding:"0 6px",fontSize:"11px",lineHeight:"1",whiteSpace:"nowrap",borderRadius:"5px"}';
 
-const COMPACT_ANCHOR = '("/compact",[])';
+// The /compact call of the panel's handler. From 2.1.334 it passes a third argument,
+// `S("/compact",[],!0)` (fromCompactButton); a send button still calls S(text,[]).
+const COMPACT_ANCHORS = ['("/compact",[])', '("/compact",[],!0)'];
 const ID = "[\\w$]+";
 
 /** A JS string literal: `\`, `"` and `/` escaped, every character outside printable ASCII as a \u escape. */
@@ -218,6 +220,11 @@ export default {
     if (buttons.some((b) => b.action.type === "send")) {
       // The panel's own send function, from its /compact handler. From 2.1.331 the
       // call ends a guarded body (`let X=()=>{...if(...)return;S("/compact",[])}`).
+      const forms = COMPACT_ANCHORS.filter((a) => ctx.count(a) > 0);
+      if (forms.length !== 1) {
+        throw new E(`anchor ${COMPACT_ANCHORS.map((a) => `'${a}'`).join(" or ")} found ${forms.length ? "in both forms" : "0 times"} (expected exactly 1)`);
+      }
+      const COMPACT_ANCHOR = forms[0];
       const compactAt = ctx.once(COMPACT_ANCHOR);
       // The nearest handler start before the anchor; the call must be the last
       // statement of that handler's own body: S("/compact",[]) right before its `}`.

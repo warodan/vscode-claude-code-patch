@@ -8,6 +8,29 @@ export const ANCHOR = "{hostReportsDocumentCloses:!0});";
  */
 export const MANAGER_RE = /^(if\()?((?:[\w$]+(?:\.[\w$]+)*\(\),){0,3})([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\)([;,])/;
 const esc = (s) => s.replace(/[$]/g, "\\$&");
+/**
+ * The session manager statement after ANCHOR at `at`: { m, inIf, start, end } (m shaped
+ * as MANAGER_RE's match, the statement spans [start, end), CC-SESS goes at end), or null.
+ * MANAGER_RE right after the anchor first. From 2.1.334 other statements stand between
+ * them: then the one assignment `f=new C(G,U),` inside the condition of the first `if(`
+ * within 400 chars (F-binding then checks that f is the binding declared before the
+ * anchor). `matchBracket(i)` gives the offset of the bracket closing the one at i.
+ */
+export function locateManager(src, at, matchBracket) {
+  const end = at + ANCHOR.length;
+  const m = MANAGER_RE.exec(src.slice(end));
+  if (m) return m[1] && m[7] !== "," ? null : { m, inIf: Boolean(m[1]), start: end, end: end + m[0].length };
+  const ifAt = src.indexOf("if(", end);
+  if (ifAt < 0 || ifAt - end > 400) return null;
+  let close;
+  try { close = matchBracket(ifAt + 2); } catch { return null; }
+  const re = /(?<=[,(])([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\),/g;
+  const body = src.slice(ifAt + 2, close);
+  const hits = [...body.matchAll(re)];
+  if (hits.length !== 1) return null;
+  const h = hits[0], start = ifAt + 2 + h.index;
+  return { m: [h[0], "", "", h[1], h[2], h[3], h[4], ","], inIf: true, start, end: start + h[0].length };
+}
 /** Languages of the label table in the asset; the configured one replaces __CC_LANG__. */
 export const LANGUAGES = Object.freeze(["en", "ru"]);
 export function helpersText(language = "en") {
@@ -41,10 +64,14 @@ export default {
     // From 2.1.333 the assignment stands inside an if condition, after a call or two:
     // `if(Jee.addSignInLook(),c=new Bz(l,u),ete.addHeaderLook(),!window...)`. There
     // CC-SESS is one comma expression of its own, so the condition and its value stay.
-    const m = MANAGER_RE.exec(src.slice(end));
-    guard(ctx, "F-manager", m && (!m[1] || m[7] === ","));
-    const [inIf, q, managerClass, context] = [Boolean(m[1]), m[3], m[4], m[6]];
+    // From 2.1.334 other statements come first and the if condition opens with a longer
+    // call: `X.addSignInLook();let h=A(),b=()=>...;if(c.add((j)=>{...}),f=new MV(p,m),...)`
+    // (locateManager above).
     const before = src.slice(Math.max(0, at - 300), at);
+    const loc = locateManager(src, at, ctx.matchBracket);
+    guard(ctx, "F-manager", loc);
+    const { m, inIf, end: insertAt } = loc;
+    const [q, managerClass, context] = [m[3], m[4], m[6]];
     guard(ctx, "F-binding", new RegExp(`(?:,|let )${esc(q)}=void 0,`).test(before));
     guard(ctx, "F-context", before.includes(`,${context}=new `));
     const cls = derive(ctx, "F-activeSession", () => ctx.once(`class ${managerClass}{`)) + `class ${managerClass}{`.length;
@@ -57,7 +84,7 @@ export default {
     if (!LANGUAGES.includes(language)) throw new ctx.LayoutError(`chat-files: unknown language ${JSON.stringify(language)}`);
     return {
       edits: [
-        { at: end + m[0].length, text: inIf
+        { at: insertAt, text: inIf
           ? `/*CC-SESS*/(globalThis.__ccSessions=${q},globalThis.__ccFilesCtx=${context},(()=>{try{__ccFilesBoot()}catch(__ccE){}})()),`
           : `/*CC-SESS*/globalThis.__ccSessions=${q};globalThis.__ccFilesCtx=${context};try{__ccFilesBoot()}catch(__ccE){}` },
         { at: src.length, text: "\n/*CC-FILES*/" + helpersText(language) },

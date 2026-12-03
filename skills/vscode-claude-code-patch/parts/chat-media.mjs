@@ -60,6 +60,11 @@ export function codeChildrenEnd(src, at) {
   return re.exec(src) ? re.lastIndex : -1;
 }
 
+/** Where the copy button's call starts among the code block's children (from codeChildrenEnd): from 2.1.334 after optional members such as `t?.tools,`. */
+export function copyButtonStart(src, childrenEnd) {
+  return childrenEnd + /^(?:[\w$]+\??\.[\w$]+,)*/.exec(src.slice(childrenEnd, childrenEnd + 200))[0].length;
+}
+
 /**
  * Host derivations; each must match exactly once. From 2.1.284 the uri line of H1
  * also declares an exists flag that the catch clears (`let U=V.Uri.file(P),G=!0;`
@@ -250,11 +255,14 @@ function planWebview(src, ctx) {
   const hBody = h.index + h[0].length, cx = h[3];
   // W1 / W6: the code block component, cross-checked by H$'s pre: mapping; uses
   // only the component name, its children local and jsx. Whatever else the pre:
-  // element passes does not matter, as long as it hands its children on.
+  // element passes does not matter, as long as it hands its children on. From
+  // 2.1.334 the arrow has a block body (a mermaid diagram branch first, then
+  // `return ...?X(Diagram,{...children:(p)=>X(code,{parts:p,children:c})}):X(code,{children:c})`):
+  // the first call of the component within 600 chars of the body is taken.
   const code = derive(ctx, "W1 code block component", () => ctx.lastBefore(new RegExp(
     `function (${ID})\\(${props("children")}\\)\\{`), at.code, 400));
   const pre = derive(ctx, "W1 pre: cross-check", () => ctx.firstAfter(new RegExp(
-    `pre:\\(${props("children")}\\)=>(${ID})\\(${esc(code[1])},\\{(?:[^{}]*,)?children:(${ID})[,}]`), hBody, 2500));
+    `pre:\\(${props("children")}\\)=>(?:\\{[^]{0,600}?(?<![\\w$.]))?(${ID})\\(${esc(code[1])},\\{(?:[^{}]*,)?children:(${ID})[,}]`), hBody, 2500));
   if (pre[3] !== pre[1]) throw new E(`W1 pre: cross-check: ${code[1]} gets children:${pre[3]}, not the pre: element's ${pre[1]}`);
   const codeEnd = codeChildrenEnd(src, at.code);
   if (codeEnd < 0) throw new E(`W6 code block children: no children:[ among the props after '${ANCHORS.code}'`);
@@ -266,8 +274,15 @@ function planWebview(src, ctx) {
   // useRef: the code block's own ref (`let t=V(null);... ref:t`), between its body and the anchor.
   const ownRef = derive(ctx, "hooks useRef", () => ctx.firstAfter(new RegExp(
     `let (${ID})=(${ID})\\(null\\)[;,]`), code.index + code[0].length, 200));
-  if (!src.slice(ownRef.index, arrayClose).includes(`ref:${ownRef[1]}`)) {
-    throw new E(`hooks useRef: the code block does not pass ref:${ownRef[1]}`);
+  // From 2.1.334 the <pre> gets an alias of it, declared in the same statement:
+  // `let n=T(null),o=t?.sourceRef??n;... ref:o`.
+  const declEnd = src.indexOf(";", ownRef.index);
+  const refAlias = new RegExp(`,(${ID})=[^,;=]{0,60}\\?\\?${esc(ownRef[1])}(?![\\w$])`)
+    .exec(src.slice(ownRef.index + ownRef[0].length - 1, declEnd < 0 ? ownRef.index + 300 : declEnd + 1));
+  const refNames = refAlias ? [ownRef[1], refAlias[1]] : [ownRef[1]];
+  const codeBody = src.slice(ownRef.index, arrayClose);
+  if (!refNames.some((r) => codeBody.includes(`ref:${r}`))) {
+    throw new E(`hooks useRef: the code block does not pass ref:${refNames.join(" or ref:")}`);
   }
   // useEffect: the effect right after a ref of the link menu above "Copy Link"; its
   // useRef must be the code block's.
@@ -295,7 +310,7 @@ function planWebview(src, ctx) {
   const call = () => {
     if (callMemo) return callMemo;
     const md = derive(ctx, "W3 react-markdown call", () => ctx.firstAfter(new RegExp(
-      `(?<![.\\w$])(${ID})\\((${ID}),\\{(?:(remarkPlugins:)|\\.\\.\\.(${ID})\\([^()]*\\),)`), hBody, 2400));
+      `(?<![.\\w$])(${ID})\\((${ID}),\\{(?:(remarkPlugins:)|\\.\\.\\.(${ID})\\([^()]*\\),)`), hBody, 3200));
     const comps = derive(ctx, "W7 markdown components", () => ctx.firstAfter(
       new RegExp(`components:(?:\\{|(${ID}),)`), md.index, 200));
     return (callMemo = { md, comps });
@@ -385,7 +400,7 @@ function planWebview(src, ctx) {
 
   // ---- md images: W5, the markdown img component; uses its src and alt locals.
   const w5 = f.run(["images"], () => derive(ctx, "W5 markdown img", () => ctx.firstAfter(new RegExp(
-    `img:\\(${props("src", "alt")}\\)=>\\{`), hBody, 2500)));
+    `img:\\(${props("src", "alt")}\\)=>\\{`), hBody, 3200)));
 
   // ---- quote copy: W7, one more key in the components map of the react-markdown
   // call, drawn with the code block's copy button. The map is inline
@@ -403,7 +418,8 @@ function planWebview(src, ctx) {
       const close = derive(ctx, "W7 components memo", () => ctx.matchBracket(quoteAt - 1));
       if (!/img:\(/.test(src.slice(quoteAt, close))) throw new E(`W7 components memo: ${comps[1]} holds no img: component`);
     }
-    const copyFrom = codeEnd;
+    // From 2.1.334 optional members come first among the children (`children:[t?.tools,X(copy,...`).
+    const copyFrom = copyButtonStart(src, codeEnd);
     const copy = derive(ctx, "W7 copy button", () => ctx.firstAfter(new RegExp(
       `(?<![.\\w$])${esc(pre[2])}\\((${ID}),\\{getText:`), copyFrom, 0));
     const props_ = copy.index + copy[0].length - "{getText:".length;

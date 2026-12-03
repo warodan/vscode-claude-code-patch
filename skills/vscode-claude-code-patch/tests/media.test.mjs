@@ -13,7 +13,7 @@ import {
   loadPart, runPlan, planError, contractProblems, markerCounts, MARKERS, build, unbuild, sha1,
   parseWebview, parseHost, nodeCheck, editOnce, editRange, definitionOf, toolbarOf,
 } from "./lib/b-harness.mjs";
-import { ANCHORS, codeChildrenEnd, HOST_RES, PLACEHOLDERS, LANGUAGES, LANG_PLACEHOLDER, FEATURES, helpersText } from "../parts/chat-media.mjs";
+import { ANCHORS, codeChildrenEnd, copyButtonStart, HOST_RES, PLACEHOLDERS, LANGUAGES, LANG_PLACEHOLDER, FEATURES, helpersText } from "../parts/chat-media.mjs";
 import { hostSnippets, H2_ORDER } from "../assets/host-snippets.mjs";
 import { matchBracket, makeCtx, escapeRe as escRe } from "../lib/layout.mjs";
 
@@ -846,7 +846,7 @@ test("T-M7 W7 plan: one key in the components map of the react-markdown call, th
     assert.equal(src.webview.slice(q[0].at - "components:{".length, q[0].at), "components:{");
     assert.ok(call > 0 && q[0].at > call && q[0].at - call < 200, "inside the react-markdown call");
   }
-  const copyAt = codeChildrenEnd(src.webview, src.webview.indexOf(ANCHORS.code));
+  const copyAt = copyButtonStart(src.webview, codeChildrenEnd(src.webview, src.webview.indexOf(ANCHORS.code)));
   assert.ok(src.webview.startsWith(`${symbols.jsx}(${symbols.copyButton},{getText:`, copyAt), symbols.copyButton);
   assert.ok(src.webview.includes(`className:${symbols.css}.copyButton}`, copyAt), symbols.css);
   const help = edits.find((e) => e.text.startsWith("/*CC-HELP*/")).text;
@@ -856,7 +856,7 @@ test("T-M7 W7 plan: one key in the components map of the react-markdown call, th
 
 test("T-M7 W7 leaves quote copy out when its components map or copy button moved; the cards stay", { skip: noFx }, () => {
   const { symbols } = plans.webview;
-  const copyAt = codeChildrenEnd(src.webview, src.webview.indexOf(ANCHORS.code));
+  const copyAt = copyButtonStart(src.webview, codeChildrenEnd(src.webview, src.webview.indexOf(ANCHORS.code)));
   const urlAt = plans.webview.edits.find((e) => e.text.startsWith("/*CC-URL*/")).at;
   const call = src.webview.lastIndexOf(`${symbols.markdown},{`, urlAt);
   const comps = src.webview.indexOf("components:", call);
@@ -1201,7 +1201,7 @@ test("T-M8 an optional feature's site mangled leaves only that feature out; CC-H
   const { symbols } = plans.webview;
   const w = src.webview;
   const help = plans.webview.edits[0].text;
-  const copyAt = codeChildrenEnd(w, w.indexOf(ANCHORS.code));
+  const copyAt = copyButtonStart(w, codeChildrenEnd(w, w.indexOf(ANCHORS.code)));
   const mdimgAt = plans.webview.edits.find((e) => e.text.startsWith("/*CC-MDIMG*/")).at;
   const imgAt = w.lastIndexOf("img:(", mdimgAt);
   const cases = [
@@ -1265,9 +1265,9 @@ function webviewVariants() {
   const ID = "[\\w$]+";
   const { symbols: s } = plans.webview;
   const w = src.webview;
-  const codeAt = w.indexOf(ANCHORS.code), copyAt = codeChildrenEnd(w, codeAt);
+  const codeAt = w.indexOf(ANCHORS.code), kids = codeChildrenEnd(w, codeAt), copyAt = copyButtonStart(w, kids);
   const codeFn = w.lastIndexOf(`function ${s.codeBlock}(`, codeAt);
-  const arrayClose = matchBracket(w, copyAt - 1);
+  const arrayClose = matchBracket(w, kids - 1);
   // W7: the copy button's props, `{getText:<val>,className:<css>.copyButton}` on every fixture so far.
   const open = copyAt + `${s.jsx}(${s.copyButton},`.length;
   assert.equal(w.slice(copyAt, open + "{getText:".length), `${s.jsx}(${s.copyButton},{getText:`);
@@ -1277,7 +1277,9 @@ function webviewVariants() {
   const val = props.slice("{getText:".length, -tail.length);
   const withProps = (p) => w.slice(0, open) + p + w.slice(close + 1);
   // W1 pre:, the markdown img (W5), the link component (W4), the platform function (W3).
-  const pre = new RegExp(`pre:\\(\\{children:(${ID})\\}\\)=>${escRe(s.jsx)}\\(${escRe(s.codeBlock)},\\{children:\\1\\}\\)`).exec(w);
+  // From 2.1.334 the arrow has a block body (a diagram branch, then the plain call); pre[0] spans it whole.
+  const preCall = `${escRe(s.jsx)}\\(${escRe(s.codeBlock)},\\{children:\\1\\}\\)`;
+  const pre = new RegExp(`pre:\\(\\{children:(${ID})(?:,node:${ID})?\\}\\)=>(?:${preCall}|\\{[^]{0,600}?:${preCall}\\})`).exec(w);
   assert.ok(pre, "the pre: mapping of every fixture so far");
   const mdimgAt = plans.webview.edits.find((e) => e.text.startsWith("/*CC-MDIMG*/")).at;
   const imgAt = w.lastIndexOf("img:(", mdimgAt);
@@ -1308,7 +1310,11 @@ function webviewVariants() {
       ["W1 pre: more props on both sides", editOnce(w, pre[0], `pre:({node:q8,children:${pre[1]},key:q9})=>${s.jsx}(${s.codeBlock},{node:q8,children:${pre[1]},key:"k"})`)],
       ["W1 pre: its local renamed", editOnce(w, pre[0], `pre:({children:q7})=>${s.jsx}(${s.codeBlock},{children:q7})`)],
       ["jsxs another prop before className", swapIn(w, codeFn, codeAt, `${s.jsxs}("div",{className:`, `${s.jsxs}("div",{role:"group",className:`)],
-      ["hooks useRef declared with another local", swapIn(w, codeFn, codeAt, `=${s.useRef}(null);`, `=${s.useRef}(null),q7=0;`)],
+      ["hooks useRef declared with another local", (() => {
+        // `;` after it up to 2.1.333, `,` and the <pre>'s alias from 2.1.334.
+        const t = w.slice(codeFn, codeAt).includes(`=${s.useRef}(null);`) ? ";" : ",";
+        return swapIn(w, codeFn, codeAt, `=${s.useRef}(null)${t}`, `=${s.useRef}(null),q7=0${t}`);
+      })()],
       dm && ["W3 destructure reordered, another key, another argument", editOnce(w, dm[0], `let{urlTransform:${dm[2]},mathPlugins:q7,remarkPlugins:${dm[1]}}=${dm[3]}(${dm[4]},!0)`)],
       dm && ["W3 platform function: another parameter, another key in each branch", (() => {
         let t = w.slice(platAt, platEnd).replace(/^(function [\w$]+\([^)]*)\)/, "$1,q7)");

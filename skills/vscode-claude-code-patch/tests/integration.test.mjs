@@ -257,7 +257,7 @@ test("T-J6 engine statuses when one part's anchor breaks: UNSAFE only at that pa
     assert.ok(panel.includes(busy), "the panel body holds the busy signal");
     const noBusy = PRISTINE.webview.slice(0, a) + panel.split(busy).join(`${toolbar.session}.busX.value`) + PRISTINE.webview.slice(b);
     const W2 = '"span",{title:`Image blocked: ${';
-    const COMPACT = '("/compact",[])';
+    const COMPACT = ['("/compact",[],!0)', '("/compact",[])'].find((a) => PRISTINE.webview.includes(a));
     const cases = [
       ["chat-media", swapOnce(PRISTINE.webview, W2, '"span",{title:`Image blockex: ${'), W2],
       ["chat-icons", swapOnce(PRISTINE.webview, COMPACT, '("Qcompact",[])'), COMPACT],

@@ -18,7 +18,8 @@ const icons = await loadPart("chat-icons");
 const media = await loadPart("chat-media");
 const src = fx ? { webview: fx.read("index.js.orig"), host: fx.read("extension.js"), version: fx.version } : null;
 const noFx = skipWithoutFixtures(fx), refOnly = skipUnlessReference(fx);
-const COMPACT = '("/compact",[])';
+// The handler's /compact call; from 2.1.334 it passes a third argument.
+const COMPACT = ['("/compact",[],!0)', '("/compact",[])'].find((a) => src?.webview.includes(a)) ?? '("/compact",[])';
 
 const HANDOFF = { id: "handoff", icon: "export", tooltip: "Hand off to a new session", action: { type: "command", command: "/handoff" } };
 const FINISH = { id: "finish", icon: "pass", tooltip: "Finish: send \"Your work is done\"", action: { type: "send", text: "Your work is done" } };

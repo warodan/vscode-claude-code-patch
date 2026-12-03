@@ -188,7 +188,7 @@ leaves md links and md images out instead of refusing the part.
 | W2 | `/*CC-CTX*/if(J)globalThis.__ccCtx=J;` | `` "span",{title:`Image blocked: ${ `` (2.1.333 added a second title in a `BlockedImage` branch); the markdown component `H$` = last `function (ID)\(<props content, context>\)\{` within 3000 before it | start of `H$`'s body | @3682283 |
 | W3 | `/*CC-URL*/urlTransform:__ccUrl,` | react-markdown's call and the stock URL filter: see the block below the table | before `remarkPlugins:`; from 2.1.296 right after the spread `...F(a,b),`; from 2.1.301 right after the call's own `urlTransform:U,`; either way our key wins | @3682462 |
 | W4 | `/*CC-LINK*/if(__ccLink($,J,Z))return;` | first `onClick:\((ID)\)=>(ID)\(\1,(ID),(<ctx>\?\.fileOpener|ID)(?:,[^()]*)?\)` within 1800 after `H$`'s body (from 2.1.282 the third argument is the chunk memo component's prop, checked against `\{(?=(?:[^{}]*,)?source:ID[,}])(?:[^{}]*,)?fileOpener:<it>[,}]` (both props, any order) between the body and the click; from 2.1.296 the call and the handler take further arguments, the platform first; from 2.1.319 the click stands in a link component of its own within 900 before `H$`, signature with `href:` and `fileOpener:`: the call must pass those two props, and the chunk component must draw it, `\(<link>,\{(?=(?:[^{}]*,)?href:)(?:[^{}]*,)?fileOpener:(ID)[,}]` within 2500 after the body with its own `fileOpener` prop, `W4 link component call`; from 2.1.333 the arrow may be a block with one statement before the call, `=>{if(b())kSe(s);<handler>(...)}`); `function <handler>\((ID),(ID),(ID)(?:,[^)]*)?\)\{` exactly once | start of the link handler `Jy0` | @3683252 |
-| W5 | `/*CC-MDIMG*/{let __ccR=__ccImg(q,U);if(__ccR)return __ccR}` | first `img:\(<props src, alt>\)=>\{` within 2500 after `H$`'s body | start of the `img` component | @3683031 |
+| W5 | `/*CC-MDIMG*/{let __ccR=__ccImg(q,U);if(__ccR)return __ccR}` | first `img:\(<props src, alt>\)=>\{` within 3200 after `H$`'s body | start of the `img` component | @3683031 |
 | W6 | `,/*CC-CODE*/__ccCodeBar($)` | the W1 anchor; the `]` matching its `[` (string-aware bracket scan) | before that `]`, after `<pre>` | @3683571 |
 | W7 | `/*CC-QUOTE*/blockquote:__ccQuote,` | `components:(?:\{|(ID),)` within 200 after the W3 react-markdown call (from 2.1.304 a memo name: see W3 from 2.1.304); the copy button `(?<![.\w$])<jsx>\((ID),\{getText:` right at the end of the W1 anchor (window 0: the wrapper's first child); its props (`ctx.matchBracket` on that `{`) must close before W6's `]` and hold `[,{]className:<css>\.copyButton[,}]`. Only group 1 is used, so the `getText` body may be anything (2.1.330 made it a block) | first key of the components map | @3682493 |
 
@@ -197,7 +197,7 @@ destructured parameter `{...}` holding those keys in any order among any other
 props, one group per key: 2.1.286 added `links:X="live"` to the markdown
 component, and a new prop does not break W1, W2 or W5. `$`, `J`, `Z`, `q`, `U` in the inserts are the derived names
 of 2.1.280. W3 holds a `|`, so it stands here verbatim. The first line finds the
-react-markdown call (first match within 2400 chars after `H$`'s body); the second
+react-markdown call (first match within 3200 chars after `H$`'s body); the second
 must match exactly once, with `<md>` = the call's group 2, and its group 2 is the
 stock filter; its tail `.urlTransform||` is the anchor. From 2.1.331 `<md>` only
 hands its props on as the last argument of a helper (`return H(...,e)}`), and the
@@ -241,13 +241,13 @@ W3 platform destructure:  let\{(?:[^{}]*,)?urlTransform:<U>[,}][^=]*?=(ID)\([^()
 The two platform lines above then apply to its group 1 unchanged. On every
 shape, a `urlTransform:` left between our insert point and `components:` is
 refused (`W3 own urlTransform:`): that key would win over ours. From 2.1.301
-the W4, W5 and W1 `pre:` windows are wider (1800, 2500, 2500): the math code
+the W4, W5 and W1 `pre:` windows are wider (1800, 3200, 2500): the math code
 pushed `img:` to 1495 chars after the body.
 
 **W3 from 2.1.304.** The components map moved out of the call into a memo
 built right after the destructure, `B=k0(()=>({...j10,a:...,img:...}),[Y,Z,X,V])`,
 and the call passes it by name, `F(jv,{remarkPlugins:...,urlTransform:H,components:B,children:J})`,
-about 1790 chars after `H$`'s body (hence the 2400 window). W7's match then
+about 1790 chars after `H$`'s body, 2382 from 2.1.334 (hence the 3200 window). W7's match then
 names the memo (group 1); `CC-URL` still goes right before `components:`.
 `CC-QUOTE` goes at the start of the memo's object, found as the last
 `(?<![.\w$])<memo>=ID\(\(\)=>\(\{` within 1200 chars before the call, whose
@@ -271,21 +271,21 @@ stay. Host H1/H2 are in the next section.
 | channel guard | nothing (a shape guard) | `this.comms.connection.value` within 200 after `fileOpener={open:`; one `sendRequest(a,b,c,d=` |
 | W2 markdown component | name `H$`, body start, `context` local | `function X({...content:,context:...})` in any prop order, within 3000 before the image-blocked anchor |
 | W1 code block component | name, `children` local (W6) | `function X({...children:...})` within 400 before the W1 anchor |
-| W1 `pre:` cross-check | `jsx` (group 2) | `pre:` handing its own children to the code block, any props before `children:` |
+| W1 `pre:` cross-check | `jsx` (group 2) | `pre:` handing its own children to the code block, any props before `children:`; from 2.1.334 the arrow may have a block body (a mermaid diagram branch first): the first call of the code block within 600 chars of it |
 | css module | the CSS object | `X.codeBlockWrapper,` within 64 |
 | jsxs | the name | `X("div",{...className:<css>.codeBlockWrapper` within 200 before the anchor, any props first |
-| hooks useRef | group 2 | `let t=V(null)` (`;` or `,`) within 200 after the code block's `{`, and `ref:t` before W6's `]` |
+| hooks useRef | group 2 | `let t=V(null)` (`;` or `,`) within 200 after the code block's `{`, and `ref:t` before W6's `]`; from 2.1.334 `ref:o` of an alias declared right after it, `o=p?.sourceRef??t` |
 | hooks useRef/useEffect | group 3 | `let a=V(null);E(()=>{` within 900 before `"Copy Link"`, `V` equal to the useRef above |
 | hooks useState/useCallback | groups 3, 5 | `[a,b]=S(null),c=C((` within 800 after `H$`'s body |
-| W3 react-markdown call | `<md>`, `<plat>`, the insert point | `X(Y,{remarkPlugins:` or `X(Y,{...P(<any args>),` within 2400 after `H$`'s body |
+| W3 react-markdown call | `<md>`, `<plat>`, the insert point | `X(Y,{remarkPlugins:` or `X(Y,{...P(<any args>),` within 3200 after `H$`'s body |
 | W3 filter, platform destructure, options, filter | stock filter, `<plat>`, platform filter; the last only cross-checks | any parameter list, any keys around `urlTransform:` |
 | W4 link onClick | handler (group 2); href and opener cross-checked | any arguments after the third; a block body with one statement before the call |
 | W4 chunk prop, link component call | cross-checks only | `source:`, `href:` and `fileOpener:` in any order |
 | W4 handler signature | event, href, opener | any parameters after the third |
-| W5 markdown img | `src`, `alt` locals, body start | `img:({...src:,alt:...})=>{` within 2500 after `H$`'s body |
+| W5 markdown img | `src`, `alt` locals, body start | `img:({...src:,alt:...})=>{` within 3200 after `H$`'s body (2079 on 2.1.334) |
 | W6 | the `]` matching the W1 anchor's `[` | string-aware bracket scan |
 | W7 components / memo | the insert point | `components:{` or `components:B,` within 200 after the call; the memo object holds `img:(` |
-| W7 copy button | group 1 only | first child of the wrapper, any `getText`, `className:<css>.copyButton` among its props |
+| W7 copy button | group 1 only | first child of the wrapper (from 2.1.334 after optional members such as `t?.tools,`), any `getText`, `className:<css>.copyButton` among its props |
 
 **Optional features.** `FEATURES` groups the inserts. A LayoutError inside an optional feature's
 derivation drops that feature's edits and is recorded as `{feature, reason}`
@@ -472,7 +472,7 @@ buttons, every point comes from the panel's `Layout`; `toolbar === null` is a
 | # | insert | where | when | derivation |
 | --- | --- | --- | --- | --- |
 | I1 | `,onSendText:__ccSendText/*CC-SEND*/` | `signatureEnd` (@5151926) | a send button exists | - |
-| I2 | `onSendText:(__ccT)=>Z(__ccT,[]),/*CC-SEND*/` | `callPropsAt` (@5198124) | a send button exists | anchor `("/compact",[])` exactly once; the nearest `let (ID)=\(\)=>\{` within 600 before it, whose body (`matchBracket`) ends with the statement `Z("/compact",[])}` (from 2.1.331 after a guard: `if(...)return;Z(...)`); guard: `onCompact:<group 1>` within 1500 after the call site |
+| I2 | `onSendText:(__ccT)=>Z(__ccT,[]),/*CC-SEND*/` | `callPropsAt` (@5198124) | a send button exists | anchor `("/compact",[])` exactly once (from 2.1.334 `("/compact",[],!0)`: exactly one of the two forms); the nearest `let (ID)=\(\)=>\{` within 600 before it, whose body (`matchBracket`) ends with the statement `Z("/compact",[])}` (from 2.1.331 after a guard: `if(...)return;Z(...)`); guard: `onCompact:<group 1>` within 1500 after the call site |
 | I3.. | `/*CC-ICON:<id>*/` + one button per configured button, in list order | `afterSlashAt` (@5155012), after the ring | always, with buttons | busy guard below |
 
 - Busy guard, when a command or send button exists: `session:(ID)` from the panel signature, and `<session>.busy.value` inside the panel's body. Without the busy signal there are no buttons at all: a button that sends mid-turn and cannot be greyed out while Claude works is worse than none. Insert buttons only edit the draft, so they need neither the signal nor `CC-SEND`.
@@ -538,7 +538,7 @@ right after the statement that follows the anchor `{hostReportsDocumentCloses:!0
 (`q=new n61(G,U);` in 2.1.283: the session manager and the window context; the
 class is `y61`/`C61`/`r61`/`n61` in 280-283, the start function `uX5`/`BY5`/`mY5`/`sY5`).
 F2 `/*CC-FILES*/` + `assets/files-helpers.js` at the end. Guards: the anchor once;
-the statement `MANAGER_RE` right after it (F-manager: an optional `if(`, up to three argument-less calls, `q=new C(G,U)`, `;` or `,`; uses q, C, U);
+the statement `MANAGER_RE` right after it (F-manager: an optional `if(`, up to three argument-less calls, `q=new C(G,U)`, `;` or `,`; uses q, C, U; from 2.1.334 other statements stand between them, and `locateManager` takes the one `q=new C(G,U),` inside the condition of the first `if(` within 400 chars);
 `,<q>=void 0,` (from 2.1.333 `let <q>=void 0,`) and `,<U>=new ` within 300 chars before the anchor; `activeSession=`
 within the first 3000 chars of the manager class; the window row class
 `class X{type;content;parentToolUseId;sdkParentToolUseId;` once; `"ReadCoalesced"`

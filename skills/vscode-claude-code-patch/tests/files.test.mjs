@@ -7,9 +7,11 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { loadFixtures } from "./lib/fixtures.mjs";
 import { loadPart, runPlan, planError, contractProblems, markerCounts, editOnce, build, parseWebview, toolbarOf } from "./lib/b-harness.mjs";
-import { makeCtx } from "../lib/layout.mjs";
+import { makeCtx, matchBracket } from "../lib/layout.mjs";
 import { helpersText as mediaText } from "../parts/chat-media.mjs";
-import { helpersText, ANCHOR, LANGUAGES, MANAGER_RE } from "../parts/chat-files.mjs";
+import { helpersText, ANCHOR, LANGUAGES, locateManager } from "../parts/chat-files.mjs";
+// The manager statement as the part finds it (from 2.1.334 not right after the anchor).
+const loc=(s)=>locateManager(s,s.indexOf(ANCHOR),(i)=>matchBracket(s,i));
 import { helpersText as markText } from "../parts/chat-mark.mjs";
 
 // Manager class names pinned per known version; any other version is checked by what plan() derives.
@@ -61,12 +63,12 @@ const fence=p=>"```\n"+p+"\n```";
 for(const src of sources){
   test(`T-F1 ${src.version}: anchor, derived names, exact F1/F2 and combined parse`,{skip:src.skip},(t)=>{
     const p=runPlan(files,"webview",src),{manager:q,managerClass:cls,context:u}=p.symbols,at=src.webview.indexOf(ANCHOR)+ANCHOR.length;
-    const sm=MANAGER_RE.exec(src.webview.slice(at)),inIf=Boolean(sm[1]),stmt=table[src.version]?`q=new ${table[src.version]}(G,U);`:sm[0];
-    assert.equal(src.webview.split(ANCHOR).length-1,1);assert.equal(src.webview.slice(at,at+stmt.length),stmt);
+    const L=loc(src.webview),sm=L.m,inIf=L.inIf,stmt=table[src.version]?`q=new ${table[src.version]}(G,U);`:sm[0];
+    assert.equal(src.webview.split(ANCHOR).length-1,1);assert.equal(src.webview.slice(L.start,L.start+stmt.length),stmt);
     if(table[src.version])assert.deepEqual(p.symbols,{manager:"q",managerClass:table[src.version],context:"U"});else t.diagnostic(`${src.version}: ${stmt}`);
     // up to 2.1.327 the statement ends in `;`, from 2.1.330 a call follows it after `,`; from 2.1.333 it stands in an if condition
     assert.ok(stmt.startsWith(`${sm[1]??""}${sm[2]}${q}=new ${cls}(`)&&/[;,]$/.test(stmt)&&stmt.slice(0,-1).endsWith(`,${u})`),stmt);
-    assert.deepEqual(p.edits[0],{at:at+stmt.length,text:inIf
+    assert.deepEqual(p.edits[0],{at:L.start+stmt.length,text:inIf
       ?`/*CC-SESS*/(globalThis.__ccSessions=${q},globalThis.__ccFilesCtx=${u},(()=>{try{__ccFilesBoot()}catch(__ccE){}})()),`
       :`/*CC-SESS*/globalThis.__ccSessions=${q};globalThis.__ccFilesCtx=${u};try{__ccFilesBoot()}catch(__ccE){}`});
     assert.equal(p.edits[1].at,src.webview.length);assert.equal(p.edits[1].text,"\n/*CC-FILES*/"+FILES);
@@ -80,19 +82,19 @@ for(const src of sources){
     const id=n=>new RegExp(`(?<![\\w$])${esc(n)}(?![\\w$])`,"g");
     const renamed=s.slice(0,start)+s.slice(start,end).replace(id(q),"Q9").replace(id(u),"U9")+s.slice(end);
     const p=runPlan(files,"webview",{...src,webview:renamed});
-    assert.equal(p.edits[0].text,MANAGER_RE.exec(s.slice(at+ANCHOR.length))[1]
+    assert.equal(p.edits[0].text,loc(s).inIf
       ?"/*CC-SESS*/(globalThis.__ccSessions=Q9,globalThis.__ccFilesCtx=U9,(()=>{try{__ccFilesBoot()}catch(__ccE){}})()),"
       :"/*CC-SESS*/globalThis.__ccSessions=Q9;globalThis.__ccFilesCtx=U9;try{__ccFilesBoot()}catch(__ccE){}");
   });
   test(`T-F3 ${src.version}: every guard rejects changed layout`,{skip:src.skip},()=>{
-    const s=src.webview,at=s.indexOf(ANCHOR),after=at+ANCHOR.length,stmt=MANAGER_RE.exec(s.slice(after))[0];
+    const s=src.webview,at=s.indexOf(ANCHOR),after=at+ANCHOR.length,L=loc(s),stmt=L.m[0];
     const {manager:q,managerClass:name,context:u}=runPlan(files,"webview",src).symbols;
     const cls=s.indexOf(`class ${name}{`),body=cls+`class ${name}{`.length;
     const rowClass=/class [\w$]+\{type;content;parentToolUseId;sdkParentToolUseId;/.exec(s)[0];
     const changeBefore=(from,to)=>s.slice(0,at-300)+editOnce(s.slice(at-300,at),from,to)+s.slice(at);
     for(const [guard,changed] of [
       ["F-anchor",editOnce(s,ANCHOR,"")],["F-anchor",s+ANCHOR],
-      ["F-manager",editOnce(s,ANCHOR+stmt,ANCHOR+"unexpected();")],
+      ["F-manager",s.slice(0,L.start)+"unexpected();"+s.slice(L.end)],
       ["F-binding",s.slice(at-300,at).includes(`,${q}=void 0,`)?changeBefore(`,${q}=void 0,`,`,${q}=null,`):changeBefore(`let ${q}=void 0,`,`let ${q}=null,`)],["F-context",changeBefore(`,${u}=new `,`,${u}=old `)],
       ["F-activeSession",s.slice(0,body)+s.slice(body,body+3000).replaceAll("activeSession=","removedSession=")+s.slice(body+3000)],
       ["F-row",editOnce(s,rowClass,"")],["F-row",s+rowClass],
