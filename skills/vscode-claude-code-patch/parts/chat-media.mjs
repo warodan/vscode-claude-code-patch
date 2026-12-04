@@ -71,7 +71,8 @@ export function copyButtonStart(src, childrenEnd) {
  * ... `catch{G=!1}`): group 4 is the flag, group 6 the catch body; planHost takes
  * both or neither, and CC-OPEN then acts only when the flag is set. From 2.1.326
  * the reveal call is wrapped in a fire-and-forget helper (`X(V.commands.executeCommand(...))`);
- * H1 takes it bare or wrapped once, and the groups stay the same.
+ * H1 takes it bare or wrapped once, and the groups stay the same. From 2.1.336 a second
+ * flag stands beside the exists flag (`,G=!0,B=!1;` ... `catch(e){G=!1,B=S(e)}`): optional, not read.
  * H2 uses only the request parameter and the end of the signature: it is the
  * processRequest whose body compares the request type with "get_current_selection"
  * within 2000 chars. Up to 2.1.327 that was its first statement; 2.1.330 put a
@@ -79,7 +80,7 @@ export function copyButtonStart(src, childrenEnd) {
  * is a switch with no such comparison in reach.
  */
 export const HOST_RES = Object.freeze({
-  H1: /let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{(?:\2\.commands\.executeCommand\("revealInExplorer",\1\)|[\w$]+\(\2\.commands\.executeCommand\("revealInExplorer",\1\)\));return\}\}catch\{((?:\4=!1)?)\}/,
+  H1: /let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0(?:,[\w$]+=!1)?)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{(?:\2\.commands\.executeCommand\("revealInExplorer",\1\)|[\w$]+\(\2\.commands\.executeCommand\("revealInExplorer",\1\)\));return\}\}catch(?:\([\w$]+\))?\{((?:\4=!1)?)(?:,[\w$]+=[\w$]+\([\w$]+\))?\}/,
   H2: /async processRequest\(([\w$]+),([\w$]+)\)\{(?=[^]{0,2000}?\1\.request\.type==="get_current_selection")/,
 });
 

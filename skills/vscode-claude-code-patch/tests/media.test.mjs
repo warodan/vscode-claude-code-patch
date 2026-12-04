@@ -116,11 +116,14 @@ test("T-M1 host H1 with and without the exists flag of 2.1.284 plans, CC-OPEN re
   // Both shapes from whichever one the fixture has: up to 2.1.283 `let U=V.Uri.file(P);`
   // ... `catch{}`, from 2.1.284 `let U=V.Uri.file(P),G=!0;` ... `catch{G=!1}`.
   const f = flag ?? "tFlag", decl = `.Uri.file(${p})`;
-  const plain = whole.replace(/(\.Uri\.file\([\w$]+\))(?:,[\w$]+=!0)?;/, (_, d) => d + ";").replace(/catch\{[^}]*\}$/, () => "catch{}");
+  const plain = whole.replace(/(\.Uri\.file\([\w$]+\))(?:,[\w$]+=!0(?:,[\w$]+=!1)?)?;/, (_, d) => d + ";").replace(/catch(?:\([\w$]+\))?\{[^}]*\}$/, () => "catch{}");
   const flagged = plain.replace(decl + ";", () => `${decl},${f}=!0;`).replace(/catch\{\}$/, () => `catch{${f}=!1}`);
-  assert.ok(whole === plain || whole === flagged, "the fixture has one of the two known shapes");
+  // From 2.1.336 a second flag beside it, set from the error: `,G=!0,B=!1;` ... `catch(e){G=!1,B=S(e)}`.
+  const [, e2 = "tErr", b2 = "tFlag2", s2 = "tStat"] = /catch\(([\w$]+)\)\{[\w$]+=!1,([\w$]+)=([\w$]+)\(/.exec(whole) ?? [];
+  const twoFlags = flagged.replace(`,${f}=!0;`, () => `,${f}=!0,${b2}=!1;`).replace(/catch\{[^}]*\}$/, () => `catch(${e2}){${f}=!1,${b2}=${s2}(${e2})}`);
+  assert.ok([plain, flagged, twoFlags].includes(whole), "the fixture has one of the three known shapes");
   const request = plans.host.symbols.request;
-  for (const [shape, text, exists] of [["without the flag", plain, undefined], ["with the flag", flagged, f]]) {
+  for (const [shape, text, exists] of [["without the flag", plain, undefined], ["with the flag", flagged, f], ["with two flags", twoFlags, f]]) {
     const host = editOnce(src.host, whole, text);
     const plan = runPlan(media, "host", { ...src, host });
     assert.deepEqual(plan.symbols, { request, uri, path: p, ...(exists === undefined ? {} : { exists }) }, shape);

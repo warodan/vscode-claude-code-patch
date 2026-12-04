@@ -383,7 +383,7 @@ host that already contains `__cc` is refused.
 
 | place | regex | names | inserts |
 | --- | --- | --- | --- |
-| H1, folder branch of `openFile` | `let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{(?:\2\.commands\.executeCommand\("revealInExplorer",\1\)|[\w$]+\(\2\.commands\.executeCommand\("revealInExplorer",\1\)\));return\}\}catch\{((?:\4=!1)?)\}` | uri = group 1 (`W`), path = group 3 (`z`); exists flag = group 4, catch body = group 6 (from 2.1.284, see below) | `CC-OPEN` right after the match (@3479274) |
+| H1, folder branch of `openFile` | `let ([\w$]+)=([\w$]+)\.Uri\.file\(([\w$]+)\)(?:,([\w$]+)=!0(?:,[\w$]+=!1)?)?;try\{if\(([\w$]+)\.statSync\(\3\)\.isDirectory\(\)\)\{(?:\2\.commands\.executeCommand\("revealInExplorer",\1\)|[\w$]+\(\2\.commands\.executeCommand\("revealInExplorer",\1\)\));return\}\}catch(?:\([\w$]+\))?\{((?:\4=!1)?)(?:,[\w$]+=[\w$]+\([\w$]+\))?\}` | uri = group 1 (`W`), path = group 3 (`z`); exists flag = group 4, catch body = group 6 (from 2.1.284, see below) | `CC-OPEN` right after the match (@3479274) |
 | H2, start of `processRequest` | `async processRequest\(([\w$]+),([\w$]+)\)\{(?=[^]{0,2000}?\1\.request\.type==="get_current_selection")` | request = group 1 (`$`) | right after `{` (@3470874): `CC-CAPS`, `CC-REVEAL`, `CC-READIMG`, `CC-PHOTOS`, `CC-PS` in this order (`H2_ORDER`) |
 
 Uses: H1 - uri (group 1), path (group 3), the exists flag (group 4) and the
@@ -415,6 +415,10 @@ unchanged.
 `{Xo(ae.commands.executeCommand("revealInExplorer",i));return}`. H1 takes the call
 bare or wrapped once (the helper is a minified name that differs per build:
 `Xo` in 2.1.326, `as` in 2.1.327); the groups and the place of `CC-OPEN` do not change.
+
+**H1 from 2.1.336.** A second flag is declared beside the exists flag and set from the
+error: `,i=!0,a=!1;try{...}catch(p){i=!1,a=ys(p)}`. H1 takes it as optional and reads
+nothing of it.
 
 The host bundle is CommonJS, so the snippets call `require("vscode" | "fs" |
 "path" | "child_process")` directly; every name they declare starts with `__cc`.
