@@ -252,8 +252,15 @@ function planWebview(src, ctx) {
   // ---- core: W2 context, W1 helper block, W6 code block cards, the hook names.
   // W2: the markdown component H$ and its context parameter.
   const h = derive(ctx, "W2 markdown component signature", () => ctx.lastBefore(new RegExp(
-    `function (${ID})\\(${props("content", "context")}\\)\\{`), at.imageBlocked, 3000));
+    `function (${ID})\\(${props("content", "context")}\\)\\{`), at.imageBlocked, 6000));
   const hBody = h.index + h[0].length, cx = h[3];
+  // From 2.1.339 H$ hands each chunk to a memo component of its own, defined after
+  // it (`X=memo(function({source:t,...,fileOpener:o,...}){`): the pre:, img: and
+  // link mappings and the react-markdown call live in that body. Searched from it
+  // when present, from H$'s body otherwise.
+  const chunk = new RegExp(`(?<![\\w$.])${ID}=${ID}\\(function\\(\\{(?=(?:[^{}]*,)?source:${ID}[,}])[^{}]*\\}\\)\\{`)
+    .exec(src.slice(hBody, at.imageBlocked));
+  const mdBody = chunk ? hBody + chunk.index + chunk[0].length : hBody;
   // W1 / W6: the code block component, cross-checked by H$'s pre: mapping; uses
   // only the component name, its children local and jsx. Whatever else the pre:
   // element passes does not matter, as long as it hands its children on. From
@@ -263,7 +270,7 @@ function planWebview(src, ctx) {
   const code = derive(ctx, "W1 code block component", () => ctx.lastBefore(new RegExp(
     `function (${ID})\\(${props("children")}\\)\\{`), at.code, 400));
   const pre = derive(ctx, "W1 pre: cross-check", () => ctx.firstAfter(new RegExp(
-    `pre:\\(${props("children")}\\)=>(?:\\{[^]{0,600}?(?<![\\w$.]))?(${ID})\\(${esc(code[1])},\\{(?:[^{}]*,)?children:(${ID})[,}]`), hBody, 2500));
+    `pre:\\(${props("children")}\\)=>(?:\\{[^]{0,600}?(?<![\\w$.]))?(${ID})\\(${esc(code[1])},\\{(?:[^{}]*,)?children:(${ID})[,}]`), mdBody, 2500));
   if (pre[3] !== pre[1]) throw new E(`W1 pre: cross-check: ${code[1]} gets children:${pre[3]}, not the pre: element's ${pre[1]}`);
   const codeEnd = codeChildrenEnd(src, at.code);
   if (codeEnd < 0) throw new E(`W6 code block children: no children:[ among the props after '${ANCHORS.code}'`);
@@ -292,8 +299,15 @@ function planWebview(src, ctx) {
   if (refEffect[2] !== ownRef[2]) {
     throw new E(`hooks useRef/useEffect: ${refEffect[2]}(null) above "Copy Link" is not the code block's useRef ${ownRef[2]}`);
   }
-  const stateCallback = derive(ctx, "hooks useState/useCallback", () => ctx.firstAfter(new RegExp(
-    `\\[(${ID}),(${ID})\\]=(${ID})\\(null\\),(${ID})=(${ID})\\(\\(`), hBody, 800));
+  // From 2.1.339 a useRef follows the state (`let[k,v]=I(null),y=T(i);`): useCallback
+  // is then taken from the state's closer `E=ke(()=>{v(null)},[])` further down.
+  const stateCallback = derive(ctx, "hooks useState/useCallback", () => {
+    const direct = new RegExp(`\\[(${ID}),(${ID})\\]=(${ID})\\(null\\),(${ID})=(${ID})\\(\\(`);
+    try { return ctx.firstAfter(direct, hBody, 800); } catch (e) { if (!(e instanceof E)) throw e; }
+    const st = ctx.firstAfter(new RegExp(`\\[(${ID}),(${ID})\\]=(${ID})\\(null\\)`), hBody, 800);
+    const cb = ctx.firstAfter(new RegExp(`(${ID})=(${ID})\\(\\(\\)=>\\{${esc(st[2])}\\(null\\)\\}`), st.index, 1500);
+    return [st[0], st[1], st[2], st[3], cb[1], cb[2]];
+  });
 
   const f = featureRunner(ctx);
 
@@ -311,7 +325,7 @@ function planWebview(src, ctx) {
   const call = () => {
     if (callMemo) return callMemo;
     const md = derive(ctx, "W3 react-markdown call", () => ctx.firstAfter(new RegExp(
-      `(?<![.\\w$])(${ID})\\((${ID}),\\{(?:(remarkPlugins:)|\\.\\.\\.(${ID})\\([^()]*\\),)`), hBody, 3200));
+      `(?<![.\\w$])(${ID})\\((${ID}),\\{(?:(remarkPlugins:)|\\.\\.\\.(${ID})\\([^()]*\\),)`), mdBody, 3200));
     const comps = derive(ctx, "W7 markdown components", () => ctx.firstAfter(
       new RegExp(`components:(?:\\{|(${ID}),)`), md.index, 200));
     return (callMemo = { md, comps });
@@ -385,7 +399,7 @@ function planWebview(src, ctx) {
         throw new E(`W4 link onClick: ${click[0]} does not pass ${linkComp.name}'s href and fileOpener props`);
       }
       const site = derive(ctx, "W4 link component call", () => ctx.firstAfter(new RegExp(
-        `\\(${esc(linkComp.name)},\\{(?=(?:[^{}]*,)?href:)(?:[^{}]*,)?fileOpener:(${ID})[,}]`), hBody, 2500));
+        `\\(${esc(linkComp.name)},\\{(?=(?:[^{}]*,)?href:)(?:[^{}]*,)?fileOpener:(${ID})[,}]`), mdBody, 2500));
       if (!chunkProp(site[1]).test(src.slice(hBody, site.index))) {
         throw new E(`W4 link component call: ${site[1]} is not the chunk component's fileOpener prop`);
       }
@@ -401,7 +415,7 @@ function planWebview(src, ctx) {
 
   // ---- md images: W5, the markdown img component; uses its src and alt locals.
   const w5 = f.run(["images"], () => derive(ctx, "W5 markdown img", () => ctx.firstAfter(new RegExp(
-    `img:\\(${props("src", "alt")}\\)=>\\{`), hBody, 3200)));
+    `img:\\(${props("src", "alt")}\\)=>\\{`), mdBody, 3200)));
 
   // ---- quote copy: W7, one more key in the components map of the react-markdown
   // call, drawn with the code block's copy button. The map is inline

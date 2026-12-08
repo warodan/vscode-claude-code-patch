@@ -229,7 +229,8 @@ export default {
       // The nearest handler start before the anchor; the call must be the last
       // statement of that handler's own body: S("/compact",[]) right before its `}`.
       const cm = derive(ctx, 'let ...("/compact",[]) handler', () => {
-        const m = ctx.lastBefore(new RegExp(`let (${ID})=\\(\\)=>\\{`), compactAt, 600);
+        // From 2.1.339 the handler is wrapped in useCallback: `let X=ke(()=>{...},[t,n])`.
+        const m = ctx.lastBefore(new RegExp(`let (${ID})=(?:${ID}\\()?\\(\\)=>\\{`), compactAt, 600);
         const open = m.index + m[0].length - 1, close = compactAt + COMPACT_ANCHOR.length;
         const call = new RegExp(`[{;}](${ID})$`).exec(src.slice(open, compactAt));
         if (!call || src[close] !== "}" || ctx.matchBracket(open) !== close) {

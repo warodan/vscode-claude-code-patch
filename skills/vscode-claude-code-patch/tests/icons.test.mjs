@@ -262,10 +262,12 @@ test("T-N10 chat-icons derivations that no longer match name their regex", { ski
 test("T-I 2.1.331 /compact handler: a guarded body ending with S(\"/compact\",[]) gives the same names; a call nested deeper is refused", { skip: noFx }, () => {
   const { send, compact } = plan.symbols;
   const at = src.webview.indexOf(COMPACT);
-  const start = src.webview.lastIndexOf(`let ${compact}=()=>{`, at);
+  // From 2.1.339 the handler is wrapped in useCallback: `let X=ke(()=>{...},[t,n])`.
+  const heads = [...src.webview.slice(0, at).matchAll(new RegExp(`let ${compact.replace(/\$/g, "\\$")}=(?:[\\w$]+\\()?\\(\\)=>\\{`, "g"))];
+  const head = heads[heads.length - 1], start = head.index;
   const end = at + COMPACT.length + 1;
   assert.equal(src.webview[end - 1], "}");
-  const withBody = (body) => src.webview.slice(0, start) + `let ${compact}=()=>{${body}}` + src.webview.slice(end);
+  const withBody = (body) => src.webview.slice(0, start) + `${head[0]}${body}}` + src.webview.slice(end);
   const guarded = `let Y=q([1]);if(s.status.value==="compacting"||Y.some((v)=>/^\\/compact(\\s|$)/.test(v)))return;${send}${COMPACT}`;
   for (const body of [`${send}${COMPACT}`, guarded]) {
     const p = planWith(TWO, "en", withBody(body));

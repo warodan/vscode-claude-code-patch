@@ -61,7 +61,7 @@ for (const src of sources) {
   });
   test(`T-K3 ${src.version}: removed, doubled and mismatched guards`, { skip: src.skip }, () => {
     const s = src.webview, m1 = M1.exec(s)[0], m2 = ".atMentionEvents.add(", name = M1.exec(s)[1];
-    const re = new RegExp(`insertAtMention:\\(([\\w$]+),([\\w$]+)\\)=>\\{let [\\w$]+=${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\(\\1\\)`), m3 = re.exec(s)[0];
+    const re = new RegExp(`insertAtMention:\\(([\\w$]+),([\\w$]+)(?:,[\\w$]+)?\\)=>\\{[^]{0,200}?let [\\w$]+=${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\(\\1\\)`), m3 = re.exec(s)[0];
     for (const [guard, changed] of [
       ["M1", editOnce(s, m1, "")], ["M1", s+m1], ["M2", editOnce(s, m2, "")], ["M2", s+m2],
       ["M3", editOnce(s, m3, "")], ["M3", s+m3], ["M3", editOnce(s, m3, m3.replace("="+name+"(", "=otherMention("))], ["M4", s+"__cc"],

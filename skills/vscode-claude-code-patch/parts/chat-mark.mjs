@@ -22,7 +22,8 @@ export default {
     if (target !== "webview") throw new ctx.LayoutError(`chat-mark: unsupported target ${target}`);
     const m1 = only(ctx, src, "M1", /function ([\w$]+)\(([\w$]+)\)\{if\(!\2\.startsWith\("@"\)\|\|\2==="@"\)return \2;/);
     only(ctx, src, "M2", /\.atMentionEvents\.add\(/);
-    only(ctx, src, "M3", new RegExp(`insertAtMention:\\(([\\w$]+),([\\w$]+)\\)=>\\{let [\\w$]+=${ctx.escapeRe(m1[1])}\\(\\1\\)`));
+    // From 2.1.339: a third parameter and a pending-prefix branch before the M1 call.
+    only(ctx, src, "M3", new RegExp(`insertAtMention:\\(([\\w$]+),([\\w$]+)(?:,[\\w$]+)?\\)=>\\{[^]{0,200}?let [\\w$]+=${ctx.escapeRe(m1[1])}\\(\\1\\)`));
     if (ctx.count("__cc")) throw new ctx.LayoutError("M4: pristine contains __cc");
     const language = ctx.options?.language ?? "en";
     if (!LANGUAGES.includes(language)) throw new ctx.LayoutError(`chat-mark: unknown language ${JSON.stringify(language)}`);

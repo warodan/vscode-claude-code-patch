@@ -158,7 +158,11 @@ test("T-J2 a host anchor broken: H2 (core) -> chat-media applied to no target, t
     }
     const full = await fullBuild();
     assert.equal(full.code, 0, full.log);
-    const host = swapOnce(PRISTINE.host, '"revealInExplorer"', '"revealInExplorex"');
+    // From 2.1.339 "revealInExplorer" occurs twice: swap the one in openFile's folder branch.
+    const h1 = [...PRISTINE.host.matchAll(/isDirectory\(\)\)\{[^{}]{0,80}"revealInExplorer"/g)];
+    assert.equal(h1.length, 1, "fixture: one openFile folder branch");
+    const h1At = h1[0].index + h1[0][0].length - '"revealInExplorer"'.length;
+    const host = PRISTINE.host.slice(0, h1At) + '"revealInExplorex"' + PRISTINE.host.slice(h1At + '"revealInExplorer"'.length);
     await withSandbox({ fx, host }, async (sb) => {
       const said = sysMsg(await sb.run(["--ensure"]));
       assert.match(said, /Partly applied \(DEGRADED\): chat-media \(file tabs\); ask Claude to fix the Claude Code chat patch\. Details: .*DEGRADED: chat-media\/host: file tabs: H1 openFile folder branch: /);

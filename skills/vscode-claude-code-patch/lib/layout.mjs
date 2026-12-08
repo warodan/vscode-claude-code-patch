@@ -172,9 +172,13 @@ export class Layout {
     this.spacerEnd = this.anchorAt + spacer.index + spacer[0].length;
 
     // The panel component: the function that contains the anchor.
-    const fnStart = src.lastIndexOf("function ", this.anchorAt - "function ".length);
-    const name = fnStart >= 0 ? /^function ([\w$]+)\(\{/.exec(src.slice(fnStart, fnStart + 60)) : null;
-    if (!name) throw new LayoutError("no toolbar component declaration (function X({...}))");
+    // From 2.1.339 it may be a memo-wrapped expression, `X=memo(function({...}){`.
+    const fnStart = Math.max(src.lastIndexOf("function ", this.anchorAt - 9), src.lastIndexOf("function(", this.anchorAt - 9));
+    let name = fnStart >= 0 ? /^function ([\w$]+)\(\{/.exec(src.slice(fnStart, fnStart + 60)) : null;
+    if (!name && fnStart >= 0 && src.startsWith("function({", fnStart)) {
+      name = /(?<![\w$.])([\w$]+)=[\w$]+\($/.exec(src.slice(Math.max(0, fnStart - 40), fnStart));
+    }
+    if (!name) throw new LayoutError("no toolbar component declaration (function X({...}) or X=memo(function({...}))");
     this.toolbar = name[1];
     const sigEnd = src.indexOf("}){", fnStart);
     if (sigEnd < 0 || sigEnd > this.anchorAt) throw new LayoutError("could not delimit the toolbar component signature");
