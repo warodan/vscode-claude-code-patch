@@ -34,7 +34,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** The parts and their order: order of loading, of text at one point, of the config. */
-export const PARTS = Object.freeze(["context-meter", "chat-media", "chat-icons", "chat-mark", "chat-files", "chat-attention"]);
+export const PARTS = Object.freeze(["context-meter", "chat-media", "chat-icons", "chat-mark", "chat-files", "chat-attention", "calm-bypass"]);
 
 /** What a missing config enables: the base install. The buttons are the add-on. */
 export const DEFAULT_ENABLED = Object.freeze(["context-meter", "chat-media", "chat-mark", "chat-files"]);
@@ -58,6 +58,7 @@ export const MARKERS = Object.freeze({
   "chat-mark": { webview: ["CC-MARK"] },
   "chat-files": { webview: ["CC-FILES", "CC-SESS"] },
   "chat-attention": { webview: ["CC-ATTN"] },
+  "calm-bypass": { webview: ["CC-CALM"] },
 });
 
 /**
@@ -120,7 +121,8 @@ const HELP = `Patch the Claude Code chat in VS Code (Windows; Linux: a Remote-SS
 ring), chat-media (previews and buttons under image paths, the image viewer, clickable file links),
 chat-mark (Insert path and rectangle marks on images), chat-files (the chat files panel). Add-on:
 chat-icons (your own composer buttons, from --buttons), chat-attention (experimental: a list of
-the agent's marked lines, under the files button).
+the agent's marked lines, under the files button), calm-bypass (the bypass-permissions mode in the
+default mode's colours instead of red).
 
   (no flag)              build every enabled part from the pristine copy and write what changed
   --verify               per installation, target and part: SAFE TO PATCH, DEGRADED or UNSAFE; writes nothing

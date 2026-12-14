@@ -13,7 +13,7 @@ Where to look:
   [composer panel](#the-composer-panel-layout-liblayoutmjs), [`context-meter`](#context-meter),
   [`chat-media` webview](#chat-media-webview), [`chat-media` host](#chat-media-host-extensionjs),
   [`chat-icons`](#chat-icons), [`chat-mark` and `chat-files`](#chat-mark-and-chat-files),
-  [`chat-attention`](#chat-attention-experimental)
+  [`chat-attention`](#chat-attention-experimental), [`calm-bypass`](#calm-bypass)
 - a line of output: [Reading the output in full](#reading-the-output-in-full),
   [`--ensure` and its message](#--ensure-and-its-message), [Preview ceiling](#preview-ceiling)
 - the suite: [Tests](#tests); which file does what: [Files](#files)
@@ -30,6 +30,7 @@ Where to look:
 | `parts/chat-mark.mjs` | Insert path and rectangle marks: guards only, one insert at the end of the webview |
 | `parts/chat-files.mjs` | the chat files panel: one anchor (`CC-SESS`), one insert at the end |
 | `parts/chat-attention.mjs` | the contents list of marked lines (experimental): guards only, one insert at the end |
+| `parts/calm-bypass.mjs`, `assets/calm-bypass.css` | the bypass mode without red: guards only, one insert at the end that adds the stylesheet |
 | `assets/mark-helpers.js`, `assets/files-helpers.js`, `assets/attention-helpers.js` | the helper blocks of those three parts, with their label tables |
 | `assets/webview-helpers.js` | source of the `CC-HELP` block chat-media inserts into the webview, with its label table |
 | `assets/host-snippets.mjs` | the six host snippets |
@@ -98,6 +99,7 @@ constant (`MARKERS`), so they are known even when a module fails to load:
 | `chat-mark` | webview | `CC-MARK` |
 | `chat-files` | webview | `CC-SESS`, `CC-FILES` |
 | `chat-attention` | webview | `CC-ATTN` |
+| `calm-bypass` | webview | `CC-CALM` |
 
 A row name ending in `:*` is a family: `chat-icons` owns every `CC-ICON:<id>`,
 whatever the config holds now, so a file built with other buttons (or by an
@@ -600,6 +602,30 @@ list for 4 s. Nothing is counted, stored or ticked off; there is no badge and no
 The bar above the composer of the first version (chips, ✓, `+N`, `localStorage.ccAttnDone`) is
 gone; it is in git history (commit b5e5fd9).
 
+## `calm-bypass`
+
+`/*CC-CALM*/` at the end of the webview: a self-calling function that adds one
+`<style id="__cc-calm">` to the head (once: an element with that id stops it) holding
+`assets/calm-bypass.css` without its comments. Off by default. The chat page's policy allows it
+(`style-src ... 'unsafe-inline'`, set in `extension.js`). Guards: B1 `"data-permission-mode":`,
+B2 `"bypassPermissions"`, B3 `"data-look"` (each at least once; the new look's switch on `<body>`);
+B4 no `__cc-calm`.
+
+The red lives in the extension's stylesheets (`webview/newLook.css` for the new look, `index.css`
+for the old), which no part patches. The rules answer them by specificity, not by order, and key
+on the mode attributes and class-name prefixes (`[class*="sendButton_"]`), never a build hash. New
+look: `--mode-color` and `--mode-tint` back to the default mode's brand edge and brand tint on
+every `[data-permission-mode=bypassPermissions]` element and on the wrapper whose form holds it
+(`!important`; the wrapper keeps the stock hairline while a button has keyboard focus, high
+contrast keeps its transparent tint); the send button clay orange with an ivory arrow, as in the
+default and auto modes, below the stock `:disabled` rules; the mode label in
+`--app-primary-foreground`, as in the other modes; the mode menu's bypass row without the red
+text and the danger fill. Old look: the send button, its icons and the focus ring as in the
+default mode. Both: the working spinner's glyph in its default spinner colour. Checked by eye on 2.1.346, new look,
+dark theme. When an update renames a variable or a prefix, the red comes back with no UNSAFE line:
+compare the stock bypass rules (`grep -o '[^{}]*bypassPermissions[^{}]*{[^}]*}' newLook.css`)
+with the asset.
+
 ## State, ledger, cache, lock, hook
 
 All paths are derived from the environment at call time (`USERPROFILE`, else
@@ -703,6 +729,7 @@ planned.
 | `mark.test.mjs` | T-K1..T-K8: chat-mark on every fixture version found beside `CCP_FIXTURES`, its pure functions, the card hooks and the viewer in a small fake DOM, both languages |
 | `files.test.mjs` | T-F1..T-F7: chat-files on every fixture version found (the F-manager statement ending in `;` or, from 2.1.330, `,`), `__ccFilesCollect` on hand-made rows and, when present, on recorded window rows (`messages` beside the fixture folders), the button and the panel |
 | `attention.test.mjs` | A-1..A-8: chat-attention's marked lines (❓, 👀, ⚠), the whole chat in order without subagents, both label tables, the button and the list in a small fake DOM (open, jump, stays open, follows the chat, the button, × and Esc close it), the jump itself, and the guards A1-A3 on the fixture |
+| `calm.test.mjs` | C-1..C-4: calm-bypass's stylesheet (one rule a line, every rule about the bypass mode, no build hash), the insert in a small fake DOM (one `<style>`, only once, no throw without a document), the guards B1-B4 on the fixture |
 | `integration.test.mjs` | T-J1..T-J11: the real parts through the real engine in a sandbox; T-J2: H2 broken keeps chat-media UNSAFE in a build and `--ensure`, H1 broken is degraded file tabs without `CC-OPEN`; T-J7 builds the five parts other than the experimental chat-attention on every version found beside `CCP_FIXTURES`; T-J11: the W7 site mangled, through `--ensure`, `--verify`, a build and `--status`, exit 1 |
 | `mirror.test.mjs` | `tools/mirror.mjs`: the mirror, the tree comparison, its guards, links and junctions, the CLI exit codes |
 | `remote.test.mjs` | R-1..R-10, VS Code Remote-SSH: the Linux lookup (`-linux-` folders under `~/.vscode-server/extensions` only; Windows never looks there), the `//@win32` / `//@posix` asset variants (the Windows text is the asset without the posix blocks), POSIX paths in blocks, links, images and the files panel, plan() with `platform: "linux"` (only `CC-HELP`, `CC-REVEAL`, `CC-READIMG` differ), and the Linux host snippets on real files, with fixed names and with the names plan() derives from the fixture: caps, read_image with the 100 MB ceiling, reveal inside and outside the workspace; R-10 the Linux no-installation line and the warning for a `node` under `~/.vscode-server` at `--install-hook`. On Linux it stands in for the Windows-only host tests of `host-harness.test.mjs` |

@@ -17,6 +17,7 @@ in [internals.md](internals.md).
 | `chat-media/host` | (c) extension host | `parts/chat-media.mjs` (`HOST_RES`, `planHost`), `assets/host-snippets.mjs` |
 | `chat-mark/webview`: `M1`..`M4` | (d) the prompt box's insert path | `parts/chat-mark.mjs` (guards); `assets/mark-helpers.js` only if the runtime contract changed |
 | `chat-files/webview`: `F-anchor`, `F-manager`, `F-binding`, `F-context`, `F-activeSession`, `F-row`, `F-ReadCoalesced`, `F-fileReads` | (d) the session manager and the window rows | `parts/chat-files.mjs` (`ANCHOR`, guards); `assets/files-helpers.js` if the row shape changed |
+| `calm-bypass/webview`: `B1` (`"data-permission-mode":`), `B2` (`"bypassPermissions"`), `B3` (`"data-look"`) | (d) the mode attribute; the red itself is in the stylesheets, see [internals](internals.md#calm-bypass) | `parts/calm-bypass.mjs` (guards); `assets/calm-bypass.css` if the stock rules changed |
 | `chat-attention/webview`: `A1` (`"data-bookmark-uuid":`), `A2` (the window row class with a `uuid;` field) | (d) the window rows and the rendered messages | `parts/chat-attention.mjs` (guards); `assets/attention-helpers.js` if the row or the bookmark attribute changed |
 
 What the message says:

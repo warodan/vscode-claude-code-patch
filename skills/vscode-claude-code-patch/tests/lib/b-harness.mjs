@@ -27,6 +27,7 @@ export const MARKERS = Object.freeze({
   "chat-icons": { webview: { "CC-SEND": 2, "CC-ICON:*": 1 } },
   "chat-mark": { webview: { "CC-MARK": 1 } },
   "chat-files": { webview: { "CC-FILES": 1, "CC-SESS": 1 } },
+  "calm-bypass": { webview: { "CC-CALM": 1 } },
 });
 
 export async function loadPart(id) {

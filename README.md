@@ -61,7 +61,7 @@ describe it in words and hope. This skill patches the chat so the file comes to 
   and the count (`184k`), green until 256k tokens or 60% of the window, clay orange past either. A click
   runs `/context`.
 
-And one add-on, offered once the setup is done:
+Two add-ons, both off until you want them. The agent offers the first once the setup is done; the second only when you ask:
 
 - **Your own composer buttons.** Up to five, each running a slash command, sending a fixed message or
   inserting a line into the prompt box: one click for what you now type. A button shows an icon or a
@@ -69,6 +69,12 @@ And one add-on, offered once the setup is done:
   from the commands and skills you actually have.
 
   <img src="assets/composer.png" alt="The composer with the context ring (44k, click to run /context) and three custom buttons: one runs /usage, one sends a fixed message, a 1-2 label inserts a line" width="820">
+
+- **Bypass mode without the red.** The extension paints the bypass-permissions mode red: the
+  composer's border, the send button, the mode label. If you live in that mode, the red stops being
+  a warning and becomes noise; this add-on draws the mode in the default mode's colours. The cost:
+  only the mode's name under the prompt still tells you the agent runs without asking. Off by
+  default: ask your agent to turn it on (`--enable calm-bypass`).
 
 Experimental, off by default (`--enable chat-attention`): a contents list of the chat that collects
 the agent's lines starting with ❓ (a question), 👀 (look at this) or ⚠ (a warning); a click scrolls
@@ -78,7 +84,7 @@ to the line. The list stays empty until your agent is told to start such lines w
 |---|---:|
 | What it does | **cards with previews and open buttons under file paths in the chat** |
 | Also in the base install | **image viewer, Mark and Insert path, local links, chat files panel, context ring** |
-| Add-on | **up to five composer buttons of your own** |
+| Add-ons | **up to five composer buttons of your own; bypass mode without the red** |
 | Where it works | **Windows, VS Code with the Claude Code extension; a Linux server in a VS Code Remote-SSH window** |
 | Survives extension updates | **yes, a SessionStart hook re-applies it** |
 | When an update breaks a part | **that part (or just one of its features) is left out, the rest keep working, your agent repairs it** |
@@ -273,6 +279,12 @@ five suggestions to pick from and edit. The buttons live in the config, so the h
 every extension update.
 
 ```text
+bypass mode is all red, make it neutral
+```
+
+Turns on the add-on above; the mode then looks like the default one. Say "bring the bypass red back" to turn it off.
+
+```text
 fix the Claude Code chat patch
 ```
 
@@ -330,7 +342,7 @@ flowchart LR
    `anthropic.claude-code-*` folder (on a Remote-SSH Linux server: the `-linux-` ones under
    `~/.vscode-server/extensions`): `webview/index.js`, the ~5 MB minified bundle behind every Claude
    Code chat (sidebar, editor tab, separate window), and `extension.js`, the extension host. Only the
-   cards touch the host; the viewer, Mark, the files panel, the ring and the buttons live in the webview.
+   cards touch the host; the viewer, Mark, the files panel, the ring, the buttons and the bypass colours live in the webview.
 2. **Preflight first.** `--verify` runs the whole build with writing switched off and answers per part:
    `SAFE TO PATCH`, or `UNSAFE: <part>/<target>: <what did not match>`.
 3. **Derived, not hardcoded.** Minified names change with every build, so each part re-derives them
@@ -382,8 +394,9 @@ vscode-claude-code-patch/                  # the repository
 │   ├── claude_code_patch.mjs    # the engine and CLI, Node built-ins only
 │   ├── lib/layout.mjs           # finds the composer panel in the minified bundle
 │   ├── parts/                   # one module per part: chat-media, chat-mark, chat-files,
-│   │                            #   context-meter, chat-icons, chat-attention (experimental)
-│   ├── assets/                  # the code the parts insert: webview helpers, host snippets
+│   │                            #   context-meter, chat-icons, chat-attention (experimental),
+│   │                            #   calm-bypass
+│   ├── assets/                  # the code the parts insert: webview helpers, host snippets, a stylesheet
 │   ├── references/
 │   │   ├── composer-addons.md   # the context ring and your own buttons
 │   │   ├── migrate-from-v1.md   # moving from vscode-claude-chat-context-meter
@@ -435,6 +448,9 @@ vscode-claude-code-patch/                  # the repository
 - **Open on an `.html` file loads the page in the Integrated Browser, scripts and all,** as a
   `file://` address; it needs the browser's open command (VS Code 1.140 has it), elsewhere the page
   opens as text. A new-chat link fills the prompt box with text Claude wrote: read it before you send.
+- **The bypass add-on breaks silently.** It recolours through the extension's own stylesheet rules,
+  which the patch's checks cannot see; when an update renames them, the red simply comes back and
+  the hook reports nothing. Ask your agent to fix the chat patch, as for any other part.
 - **Other patches of the extension are not supported.** The predecessor skill is refused while its
   hook is present; another tool's patch is refused or dropped by the next build.
 

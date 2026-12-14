@@ -11,6 +11,7 @@
 # Text content, LF, so the checkout does not depend on the cloner's settings.
 *.md text eol=lf
 *.json text eol=lf
+*.css text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
 

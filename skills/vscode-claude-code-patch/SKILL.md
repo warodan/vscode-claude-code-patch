@@ -2,20 +2,19 @@
 name: vscode-claude-code-patch
 description: >-
   Patches the Claude Code chat in VS Code (Windows; Remote-SSH Linux server):
-  image previews and open buttons under file paths in answers, clickable local
-  file links, an image viewer with area marking, a chat files panel, a
-  context ring; add-on: the user's own composer buttons. A
-  hook re-applies it after extension updates. Use for: "can the Claude Code
-  chat show image previews", "buttons under file paths", "file links in
-  answers do not open", "mark areas on a screenshot for Claude", "install the
-  chat patch", "add a button that runs /usage", "previews are gone after the
-  extension update", "the patch says
+  image previews and open buttons under file paths, clickable local file
+  links, an image viewer with area marking, a chat files panel, a context
+  ring; add-ons: the user's own composer buttons, bypass mode without red. Use
+  for: "can the chat show image previews", "buttons under file paths", "file
+  links in answers do not open", "mark areas on a screenshot for Claude",
+  "install the chat patch", "add a button that runs /usage", "bypass mode is
+  all red", "previews are gone after the extension update", "the patch says
   UNSAFE or LayoutError", "fix the Claude Code chat patch", "no Claude Code
   chat opens", "undo the patch", "no previews in the Remote-SSH window".
   Russian: «превью картинок в чате», «кнопки под путями», «поставь патч чата»,
-  «кольцо контекста», «добавь кнопку в чат», «превью пропали после
-  обновления», «почини патч чата», «чат Claude Code не открывается», «откати
-  патч», «патч чата на сервере».
+  «кольцо контекста», «добавь кнопку в чат», «убери красный в bypass», «превью
+  пропали после обновления», «почини патч чата», «чат Claude Code не
+  открывается», «откати патч», «патч чата на сервере».
 ---
 
 # Claude Code chat patch (VS Code, Windows; Remote-SSH Linux server)
@@ -35,6 +34,7 @@ Windows and, for a VS Code Remote-SSH window, on the Linux server:
 | `context-meter` (base) | a ring and the token count (`184k`) right after the composer's `/` button; a click runs `/context`. The stock counter is switched off | webview |
 | `chat-icons` (add-on) | up to five buttons of the user's own, right of the ring: each runs a slash command, sends a fixed message, or inserts a line into the prompt box | webview |
 | `chat-attention` (experimental add-on) | a list button under the files button: it opens the contents of the chat, every line of the main agent's answers that starts with ❓ (a question), 👀 (look at this) or ⚠ (a warning), in chat order; a click scrolls to that line. Nothing is counted or ticked off; the list stays open until its button, × or Esc. Off by default: `--enable chat-attention`. The list stays empty until the agent starts lines with these marks: when enabling it, offer the user a `CLAUDE.md` rule for them. Needs `chat-files` | webview |
+| `calm-bypass` (add-on) | the bypass-permissions mode in the default mode's colours: the composer's border and tint, the send button, the mode label and the mode menu's bypass row lose their red, in both looks of the extension (`claudeCode.newLook` on or off). Off by default: `--enable calm-bypass`, only when the user asks for it. When they only describe or ask about the red, say in one line that it is the reminder that the agent runs without asking, and enable it on their yes | webview |
 
 Asked how much context is left in the chat the user is looking at: with the ring installed it
 shows the count, and its tooltip the share of the window; you cannot see the window, and
@@ -158,11 +158,12 @@ Patch the Claude Code chat in VS Code (Windows; Linux: a Remote-SSH server). Bas
 ring), chat-media (previews and buttons under image paths, the image viewer, clickable file links),
 chat-mark (Insert path and rectangle marks on images), chat-files (the chat files panel). Add-on:
 chat-icons (your own composer buttons, from --buttons), chat-attention (experimental: a list of
-the agent's marked lines, under the files button).
+the agent's marked lines, under the files button), calm-bypass (the bypass-permissions mode in the
+default mode's colours instead of red).
 
   (no flag)              build every enabled part from the pristine copy and write what changed
   --verify               per installation, target and part: SAFE TO PATCH, DEGRADED or UNSAFE; writes nothing
-  --enable <id>          enable a part and build          (parts: context-meter, chat-media, chat-icons, chat-mark, chat-files, chat-attention)
+  --enable <id>          enable a part and build          (parts: context-meter, chat-media, chat-icons, chat-mark, chat-files, chat-attention, calm-bypass)
   --disable <id>         disable a part and build without it
   --language <en|ru>     language of the labels, tooltips and texts the patch adds; builds
   --buttons <file>       composer buttons from a JSON file (a list); enables chat-icons and builds
@@ -292,7 +293,8 @@ Two zeros: an older build, go on with the patch. Anything else: mods draw there,
 part say in one line that it could be a mod instead; a repair goes on as usual. The parts that need
 no picture and no local link could move to a mod: `chat-files`,
 `chat-attention`, `context-meter`, `chat-icons`. `chat-media` and `chat-mark` stay with the patch:
-a mod shows no raster image and opens no local file link. The move is the user's decision; offer it,
+a mod shows no raster image and opens no local file link. `calm-bypass` stays too: a mod draws its
+own UI and cannot restyle the composer. The move is the user's decision; offer it,
 do not start it.
 
 ## Uninstall
@@ -328,5 +330,6 @@ do not start it.
 - A JPEG rotated by its EXIF tag is shown rotated; rectangle numbers are in the rotated picture, while an agent may read the file unrotated.
 - Command buttons stay grey until the CLI has listed its commands (a second or two after a window opens) and stay grey for a command it does not list. A command button takes no arguments: use a send button.
 - The ring's colours are fixed: green below 256k tokens and below 60 % of the window, clay orange above either.
+- `calm-bypass` recolours through the extension's stylesheet rules, which its guards cannot see: they pin only the mode attribute in `webview/index.js`. When an update renames a colour variable or a class prefix, the red comes back without an UNSAFE line; repair it like any part (the rules are in `assets/calm-bypass.css`). Checked by eye only on the new look in a dark theme; the old look, light themes and high contrast are untested (under high contrast the send button stays clay orange).
 - Host error texts (`unsupported path`, `Photoshop.exe not found`) stay English in both languages.
 - Patches of other tools without `CC-` markers: while our `.orig` exists, the next build drops them; one that lands before our first build becomes part of the `.orig` and stays until the extension is reinstalled. Coexistence is not supported.

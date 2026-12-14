@@ -1,0 +1,38 @@
+/* calm-bypass: the bypass-permissions mode in the colours of the default mode.
+   The extension paints that mode red: the composer's border and tint, the send
+   button, the mode label under the prompt and its row in the mode menu. Every rule
+   below keys on the data-permission-mode / data-mode attribute the extension sets,
+   and on class-name prefixes, never a build hash, and outranks the stock rule it
+   answers by specificity, not by order. The part embeds this file without its
+   comments. */
+
+/* New look: the composer. The stock rules set --mode-color and --mode-tint to red
+   on the wrapper (the element whose form holds the composer) and on the composer
+   itself; the default mode uses the brand edge and the brand tint. */
+body:where([data-look=new]) :has(>form>[data-permission-mode=bypassPermissions]):not(:has(>form button:focus-visible)){--mode-color:var(--app-brand-edge)!important}
+body:where([data-look=new]) :has(>form>[data-permission-mode=bypassPermissions]){--mode-tint:inherit!important}
+body:where([data-look=new]) [data-permission-mode=bypassPermissions]{--mode-color:var(--app-brand-edge)!important}
+body:where([data-look=new]:not(.vscode-high-contrast)) [data-permission-mode=bypassPermissions]{--mode-tint:var(--app-brand-tint)!important}
+
+/* New look: the send button, as in the default and auto modes. Below the stock
+   :disabled rules, which keep the empty-prompt look. */
+body:where([data-look=new]) button[class*="sendButton_"][data-permission-mode=bypassPermissions]{background-color:var(--app-claude-clay-button-orange)}
+body:where([data-look=new]) [class*="inputFooter_"]>button[class*="sendButton_"][data-permission-mode=bypassPermissions]>svg{color:var(--app-claude-ivory)}
+
+/* New look: the mode label under the prompt, in the colour the other modes use. */
+body:where([data-look=new]) [class*="inputContainer_"][data-permission-mode=bypassPermissions] button[class*="footerButtonPrimary_"][class]{color:var(--app-primary-foreground)}
+body:where([data-look=new]) [class*="inputContainer_"][data-permission-mode=bypassPermissions] button[class*="footerButtonPrimary_"][class]>span{color:var(--app-primary-foreground)}
+
+/* New look: the mode menu. Its bypass row loses the red text and the danger fill. */
+[data-look=new] [data-mode=bypassPermissions]>[class*="menuItemIcon_"][class],[data-look=new] [data-mode=bypassPermissions] [class*="menuItemLabel_"][class],[data-look=new] [class*="menuItemV2_"]>[data-value=bypassPermissions][data-value]{color:inherit}
+[data-look=new] [class*="menuItemV2_"][data-mode=bypassPermissions][data-mode]:not([aria-disabled]),[data-look=new] [class*="menuItemV2_"][class]:has(>[data-value=bypassPermissions]){--app-list-active-background:inherit;--app-list-hover-background:inherit;--app-menu-selection-background:inherit}
+[data-look=new] [class*="menuItemSelected_"][data-mode=bypassPermissions][data-mode]{--app-secondary-foreground:inherit}
+[data-look=new] [class*="menuItemSelected_"][data-mode=bypassPermissions][data-mode]:not(:hover){background-color:#0000}
+
+/* Old look: the send button, its icons and the focus ring as in the default mode. */
+body:not([data-look=new]) button[class*="sendButton_"][data-permission-mode=bypassPermissions]{color:var(--app-claude-ivory);background-color:var(--app-claude-clay-button-orange)}
+body:not([data-look=new]) button[class*="sendButton_"][data-permission-mode=bypassPermissions] [class*="Icon_"]{color:inherit}
+body:not([data-look=new]) [class*="inputContainer_"][data-permission-mode=bypassPermissions]:focus-within{--focus-ring-color:var(--app-claude-orange)}
+
+/* Both looks: the glyph of the working spinner row. */
+body [class^="container_"][data-permission-mode=bypassPermissions] [class^="icon_"]{color:var(--app-spinner-foreground)}

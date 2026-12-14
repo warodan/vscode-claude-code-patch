@@ -37,7 +37,7 @@ it opens, run on the server.
   folder in new window, and nothing happens without a click (tested with stubs, not yet tried in a
   live Remote-SSH window). Default app and Photoshop are not offered: the host's capabilities name
   neither off Windows. Previews are read on the server, where the host runs; the 100 MB ceiling
-  holds. chat-mark, chat-files, context-meter, chat-icons and chat-attention are the same text as
+  holds. chat-mark, chat-files, context-meter, chat-icons, chat-attention and calm-bypass are the same text as
   on Windows.
 - **The hook on the server.** `--install-hook` run there writes the SessionStart entry into the
   server's `~/.claude/settings.json` with the server's `node` and the server copy of the engine;
